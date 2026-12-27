@@ -24,16 +24,16 @@ func nativePath(segments ...string) string {
 
 func TestFormatFilePath(t *testing.T) {
 	sep := string(filepath.Separator)
-	path := nativePath("home", "clhatch", ".config", "compose", ".env")
+	path := nativePath("home", "me", ".config", "compose", ".env")
 
 	withHyperlinkEligible(t, true, func() {
 		got := FormatFilePath(path)
 		for _, want := range []string{
 			"{{|Folder:::N:file:///home/|}}home{{[-]}}",
-			"{{|Folder:::N:file:///home/clhatch/|}}clhatch{{[-]}}",
-			"{{|Folder:::N:file:///home/clhatch/.config/|}}.config{{[-]}}",
-			"{{|Folder:::N:file:///home/clhatch/.config/compose/|}}compose{{[-]}}",
-			"{{|File:::N:file:///home/clhatch/.config/compose/.env|}}.env{{[-]}}",
+			"{{|Folder:::N:file:///home/me/|}}me{{[-]}}",
+			"{{|Folder:::N:file:///home/me/.config/|}}.config{{[-]}}",
+			"{{|Folder:::N:file:///home/me/.config/compose/|}}compose{{[-]}}",
+			"{{|File:::N:file:///home/me/.config/compose/.env|}}.env{{[-]}}",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("FormatFilePath(%q) missing segment %q, got %q", path, want, got)
@@ -52,7 +52,7 @@ func TestFormatFilePath(t *testing.T) {
 	withHyperlinkEligible(t, false, func() {
 		got := FormatFilePath(path)
 		want := "{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}home{{[-]}}" +
-			"{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}clhatch{{[-]}}" +
+			"{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}me{{[-]}}" +
 			"{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}.config{{[-]}}" +
 			"{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}compose{{[-]}}" +
 			"{{|File|}}" + sep + "{{[-]}}{{|File|}}.env{{[-]}}"
@@ -64,15 +64,15 @@ func TestFormatFilePath(t *testing.T) {
 
 func TestFormatFolderPath(t *testing.T) {
 	sep := string(filepath.Separator)
-	path := nativePath("home", "clhatch", ".config", "appdata")
+	path := nativePath("home", "me", ".config", "appdata")
 
 	withHyperlinkEligible(t, true, func() {
 		got := FormatFolderPath(path)
 		for _, want := range []string{
 			"{{|Folder:::N:file:///home/|}}home{{[-]}}",
-			"{{|Folder:::N:file:///home/clhatch/|}}clhatch{{[-]}}",
-			"{{|Folder:::N:file:///home/clhatch/.config/|}}.config{{[-]}}",
-			"{{|Folder:::N:file:///home/clhatch/.config/appdata/|}}appdata{{[-]}}",
+			"{{|Folder:::N:file:///home/me/|}}me{{[-]}}",
+			"{{|Folder:::N:file:///home/me/.config/|}}.config{{[-]}}",
+			"{{|Folder:::N:file:///home/me/.config/appdata/|}}appdata{{[-]}}",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("FormatFolderPath(%q) missing segment %q, got %q", path, want, got)
@@ -86,7 +86,7 @@ func TestFormatFolderPath(t *testing.T) {
 	withHyperlinkEligible(t, false, func() {
 		got := FormatFolderPath(path)
 		want := "{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}home{{[-]}}" +
-			"{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}clhatch{{[-]}}" +
+			"{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}me{{[-]}}" +
 			"{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}.config{{[-]}}" +
 			"{{|Folder|}}" + sep + "{{[-]}}{{|Folder|}}appdata{{[-]}}"
 		if got != want {
@@ -123,7 +123,7 @@ func TestFormatFileName(t *testing.T) {
 }
 
 func TestFormatFolderName(t *testing.T) {
-	path := nativePath("home", "clhatch", "appdata")
+	path := nativePath("home", "me", "appdata")
 
 	withHyperlinkEligible(t, true, func() {
 		got := FormatFolderName("appdata", path)
@@ -142,7 +142,7 @@ func TestFormatFolderName(t *testing.T) {
 
 func TestFormatUserFolderPath(t *testing.T) {
 	sep := string(filepath.Separator)
-	baseDir := nativePath("home", "clhatch", ".config", "user")
+	baseDir := nativePath("home", "me", ".config", "user")
 	fullPath := filepath.Join(baseDir, "themes", "mytheme")
 
 	withHyperlinkEligible(t, true, func() {
@@ -176,6 +176,14 @@ func TestFormatUserFolderPath(t *testing.T) {
 		}
 	})
 
+	// A folder under baseDir may have a name starting with "..".
+	withHyperlinkEligible(t, false, func() {
+		got := ToPlain(FormatUserFolderPath(baseDir, filepath.Join(baseDir, "..themes")))
+		if want := "user:..themes"; got != want {
+			t.Errorf("FormatUserFolderPath(baseDir/..themes) = %q, want %q", got, want)
+		}
+	})
+
 	// fullPath outside baseDir falls back to plain FormatFolderPath.
 	withHyperlinkEligible(t, true, func() {
 		outside := nativePath("var", "log")
@@ -188,7 +196,7 @@ func TestFormatUserFolderPath(t *testing.T) {
 }
 
 func TestFormatUserFilePath(t *testing.T) {
-	baseDir := nativePath("home", "clhatch", ".config", "user")
+	baseDir := nativePath("home", "me", ".config", "user")
 	fullPath := filepath.Join(baseDir, "themes", "mytheme.ds2theme")
 
 	withHyperlinkEligible(t, true, func() {
@@ -197,4 +205,19 @@ func TestFormatUserFilePath(t *testing.T) {
 			t.Errorf("FormatUserFilePath(...) = %q, want the final segment tagged File (no trailing slash)", got)
 		}
 	})
+}
+
+func TestFileURL(t *testing.T) {
+	cases := map[string]string{
+		"/home/me/.config/compose/.env":    "file:///home/me/.config/compose/.env",
+		"C:/Users/me/.config/compose/.env": "file:///C:/Users/me/.config/compose/.env",
+	}
+	if filepath.Separator == '\\' {
+		cases[`C:\Users\me\.config\compose\.env`] = "file:///C:/Users/me/.config/compose/.env"
+	}
+	for path, want := range cases {
+		if got := FileURL(path); got != want {
+			t.Errorf("FileURL(%q) = %q, want %q", path, got, want)
+		}
+	}
 }

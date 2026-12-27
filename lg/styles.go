@@ -80,7 +80,7 @@ func ToStyle(st *semstyle.Styler, text string, style lipgloss.Style, resetStyle 
 // console-map-only resolution throughout (e.g. a console-only semantic tag
 // that must not be shadowed by an unrelated same-named theme tag).
 func ToStyleCtx(ctx context.Context, st *semstyle.Styler, text string, style lipgloss.Style, resetStyle lipgloss.Style) lipgloss.Style {
-	return toStyleCtx(ctx, st, st.ToTags(text, ""), style, resetStyle, false)
+	return applyDirectTags(ctx, st, st.ToTags(text, ""), style, resetStyle)
 }
 
 // ToConsoleStyle is ToStyle, but resolves strictly via the console map,
@@ -99,43 +99,22 @@ func ToConsoleStyle(st *semstyle.Styler, text string, style lipgloss.Style, rese
 // ToConsoleStyleCtx is ToConsoleStyle, but resolves each of the 16 standard
 // ANSI color names via ctx's registered tint (see semstyle.WithTint) first.
 func ToConsoleStyleCtx(ctx context.Context, st *semstyle.Styler, text string, style lipgloss.Style, resetStyle lipgloss.Style) lipgloss.Style {
-	return toStyleCtx(ctx, st, st.ToTags(text), style, resetStyle, true)
+	return applyDirectTags(ctx, st, st.ToTags(text), style, resetStyle)
 }
 
-// toStyleCtx is the shared tag-expansion loop behind ToStyleCtx and
-// ToConsoleStyleCtx, taking translated (the caller's already-mode-selected
-// ToTags result) instead of resolving it itself. useConsole carries the
-// caller's mode into a nested semantic reference's own resolution (via
-// GetConsoleColorDefinition instead of GetColorDefinition, and recursing
-// into itself rather than back into ToStyleCtx), so a console-mode resolve
-// stays console-only end to end instead of reverting to theme-mode partway
-// through a chain.
-func toStyleCtx(ctx context.Context, st *semstyle.Styler, translated string, style lipgloss.Style, resetStyle lipgloss.Style, useConsole bool) lipgloss.Style {
-	re := st.GetDelimitedRegex()
-	for _, subMatch := range re.FindAllStringSubmatch(translated, -1) {
-		semantic := subMatch[1]
-		direct := subMatch[2]
-		if semantic != "" {
-			tagName := strings.Trim(semantic, "_")
-			var translatedDef string
-			if useConsole {
-				translatedDef = st.ToTags(st.GetConsoleColorDefinition(tagName))
-			} else {
-				translatedDef = st.ToTags(st.GetColorDefinition(tagName), "")
-			}
-			style = toStyleCtx(ctx, st, translatedDef, style, resetStyle, useConsole)
-		} else if direct != "" {
-			if direct == "|" || direct == "-" {
-				style = resetStyle
-			} else {
-				style = CodeToStyleCtx(ctx, strings.Trim(direct, "|"), style, resetStyle)
-			}
-		}
+// applyDirectTags applies each direct tag in tags (a ToTags result) to style in turn.
+func applyDirectTags(ctx context.Context, st *semstyle.Styler, tags string, style lipgloss.Style, resetStyle lipgloss.Style) lipgloss.Style {
+	re := st.GetDirectRegex()
+	content := re.SubexpIndex("content")
+	for _, match := range re.FindAllStringSubmatch(tags, -1) {
+		style = CodeToStyleCtx(ctx, match[content], style, resetStyle)
 	}
 	return style
 }
 
 // CodeToFlags parses the flags field of a raw fg:bg:flags code into a StyleFlags struct.
+// CodeToStyle applies the flags itself, H included, so clear HighIntensity before applying
+// the result to a style made from the same code: it would brighten the colors twice.
 func CodeToFlags(rawCode string) StyleFlags {
 	parts := strings.Split(rawCode, ":")
 	if len(parts) < 3 {
@@ -173,27 +152,12 @@ func CodeToFlags(rawCode string) StyleFlags {
 			f.Strikethrough = true
 		case 's':
 			f.Strikethrough = false
+		case 'H':
+			f.HighIntensity = true
 		}
 	}
 	return f
 }
-
-// hardReset{Full,FG,BG} are real, standards-compliant SGR sequences for an
-// explicit "~" hard reset -- deliberately written as redundant/combined
-// multi-parameter escapes ("0;39;49" instead of bare "0"; "39;39" instead
-// of bare "39") rather than the single-parameter form MaintainBackground's
-// own regex looks for. A terminal (or any ANSI-aware width/wrap calculator,
-// which is all that matters for surviving intermediate text processing --
-// no separate marker-resolution step is needed) treats them identically to
-// the bare form; MaintainBackground's narrow single-parameter match simply
-// doesn't recognize them as the routine reset it's designed to augment
-// with the caller's own ambient style, so a hard reset passes through
-// completely untouched while an ordinary "-" reset still gets maintained.
-const (
-	hardResetFull = "\x1b[0;39;49m"
-	hardResetFG   = "\x1b[39;39m"
-	hardResetBG   = "\x1b[49;49m"
-)
 
 // withStaticPrefix attaches (composing with any transform style already
 // carries) a Transform that prepends prefix to the rendered output -- the
@@ -220,7 +184,7 @@ func CodeToStyle(styleCode string, style lipgloss.Style, resetStyle lipgloss.Sty
 // color names via ctx's registered tint (see semstyle.WithTint) first.
 func CodeToStyleCtx(ctx context.Context, styleCode string, style lipgloss.Style, resetStyle lipgloss.Style) lipgloss.Style {
 	if styleCode == "~" {
-		return withStaticPrefix(lipgloss.NewStyle(), hardResetFull)
+		return withStaticPrefix(lipgloss.NewStyle(), semstyle.CodeHardReset)
 	}
 	if styleCode == semstyle.CodeReset || styleCode == "-" {
 		return resetStyle
@@ -236,7 +200,7 @@ func CodeToStyleCtx(ctx context.Context, styleCode string, style lipgloss.Style,
 		switch parts[0] {
 		case "~":
 			style = style.Foreground(lipgloss.Color(""))
-			style = withStaticPrefix(style, hardResetFG)
+			style = withStaticPrefix(style, semstyle.CodeHardFGReset)
 		case "-":
 			style = style.Foreground(resetStyle.GetForeground())
 		default:
@@ -250,7 +214,7 @@ func CodeToStyleCtx(ctx context.Context, styleCode string, style lipgloss.Style,
 		switch parts[1] {
 		case "~":
 			style = style.Background(lipgloss.Color(""))
-			style = withStaticPrefix(style, hardResetBG)
+			style = withStaticPrefix(style, semstyle.CodeHardBGReset)
 		case "-":
 			style = style.Background(resetStyle.GetBackground())
 		default:
@@ -306,25 +270,23 @@ func CodeToStyleCtx(ctx context.Context, styleCode string, style lipgloss.Style,
 // appends a reset, then calls MaintainBackground so inner resets re-assert the
 // parent colors rather than bleeding to the terminal default.
 func ToANSIOnBackground(s string, bg lipgloss.Style, prefix ...string) string {
-	rendered := semstyle.ToANSI(s, prefix...)
-	getANSI := func(st lipgloss.Style) string {
-		r := st.Render("_")
-		return strings.Split(r, "_")[0]
-	}
-	bgCode := getANSI(bg)
-	if bgCode == "" {
-		// A blank (hard-reset) bg style still needs an active reset here,
-		// not an empty prefix -- otherwise "full" starts directly with
-		// rendered's own leading ANSI codes (e.g. from styled log content
-		// like a colored "[ERROR]" tag), which makes MaintainBackground's
-		// "already starts with an escape code" check below skip injecting
-		// anything at all, silently keeping whatever was painted before
-		// this text instead of the active reset a blank bg asked for.
-		bgCode = semstyle.CodeReset
-	}
-	full := bgCode + rendered + semstyle.CodeReset
-	return MaintainBackground(full, bg)
+	return MaintainBackground(openingCodes(bg)+semstyle.ToANSI(s, prefix...)+semstyle.CodeReset, bg)
 }
+
+// openingCodes returns the ANSI codes style puts before its text; a reset when it has
+// none, so text in a blank style doesn't take on whatever was painted before it.
+func openingCodes(style lipgloss.Style) string {
+	// Inline and no size: padding, borders, margins and alignment would add spaces.
+	codes, _, _ := strings.Cut(style.Inline(true).UnsetWidth().UnsetHeight().Render("_"), "_")
+	if codes == "" {
+		return semstyle.CodeReset
+	}
+	return codes
+}
+
+// bareReset matches the resets MaintainBackground re-asserts the parent style after: full,
+// foreground, and background.
+var bareReset = regexp.MustCompile(`\x1b\[(?:0|39|49)?m`)
 
 // MaintainBackground replaces bare single-parameter ANSI resets (0, 39, 49)
 // with the reset followed by the parent style's own codes, preventing
@@ -346,25 +308,15 @@ func ToANSIOnBackground(s string, bg lipgloss.Style, prefix ...string) string {
 // SGR sequence instead, so it passes through completely untouched rather
 // than getting the caller's ambient style appended after it.
 func MaintainBackground(text string, style lipgloss.Style) string {
-	getANSI := func(s lipgloss.Style) string {
-		rendered := s.Render("_")
-		return strings.Split(rendered, "_")[0]
-	}
-
-	fullCode := getANSI(style)
-	if fullCode == "" {
-		fullCode = semstyle.CodeReset
-	}
-
+	fullCode := openingCodes(style)
 	if !strings.HasPrefix(text, "\x1b[") {
 		text = fullCode + text
 	}
 
-	fgCode := getANSI(lipgloss.NewStyle().Foreground(style.GetForeground()))
-	bgCode := getANSI(lipgloss.NewStyle().Background(style.GetBackground()))
+	fgCode, _, _ := strings.Cut(lipgloss.NewStyle().Foreground(style.GetForeground()).Render("_"), "_")
+	bgCode, _, _ := strings.Cut(lipgloss.NewStyle().Background(style.GetBackground()).Render("_"), "_")
 
-	re := regexp.MustCompile(`\x1b\[(?:0|39|49)?m`)
-	return re.ReplaceAllStringFunc(text, func(match string) string {
+	return bareReset.ReplaceAllStringFunc(text, func(match string) string {
 		switch match {
 		case "\x1b[39m":
 			return match + fgCode

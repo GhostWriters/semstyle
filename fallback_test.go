@@ -2,14 +2,13 @@ package semstyle
 
 import (
 	"testing"
+	"time"
 )
 
 // TestRegisterFallbackBeatsAutoConsoleFallback verifies an explicit
 // RegisterFallback rule for a name takes priority over the automatic
 // console-map tier (left at its default, enabled) when that name also
-// happens to exist in the console map -- the exact scenario that used to
-// silently shadow the rule before lookup order was fixed to check the rule
-// before the automatic tier.
+// happens to exist in the console map.
 func TestRegisterFallbackBeatsAutoConsoleFallback(t *testing.T) {
 	st := New()
 	if !st.AutoConsoleFallback() {
@@ -82,6 +81,50 @@ func TestRegisterFallbackCycleGuard(t *testing.T) {
 	got := st.GetRawTagCode("A")
 	if got != "" {
 		t.Errorf("GetRawTagCode(A) = %q, want empty (cycle should not resolve)", got)
+	}
+}
+
+// TestRegisterFallbackCycleThroughCandidates verifies a cycle through a rule with several
+// candidates, or with a modifier, also ends, and that the other candidates still count.
+func TestRegisterFallbackCycleThroughCandidates(t *testing.T) {
+	st := New()
+	st.RegisterFallback("A", true, "B", "C")
+	st.RegisterFallback("B", true, "A", "D")
+	st.RegisterFallback("Self", true, "{{|Self:::B|}}")
+	for _, name := range []string{"A", "B", "Self"} {
+		if got := st.GetRawTagCode(name); got != "" {
+			t.Errorf("GetRawTagCode(%q) = %q, want it unset", name, got)
+		}
+	}
+
+	st.RegisterThemeTagRaw("D", "red")
+	if got := st.GetRawTagCode("A"); got != "red" {
+		t.Errorf("GetRawTagCode(A) = %q, want %q, by way of B", got, "red")
+	}
+}
+
+// TestResolveFallbackViaLookupCallsBack verifies lookup may use the Styler itself, writing
+// to it included.
+func TestResolveFallbackViaLookupCallsBack(t *testing.T) {
+	st := New()
+	st.RegisterConsoleTag("Notice", "{{[green]}}")
+	st.RegisterFallback("Title", true, "Heading", ConsoleTag("Notice"))
+
+	done := make(chan string)
+	go func() {
+		raw, _ := st.ResolveFallbackViaLookup("Title", func(name string) (string, bool) {
+			st.RegisterThemeTag(name, st.ToTags("{{|Notice|}}"))
+			return "", false
+		})
+		done <- raw
+	}()
+	select {
+	case got := <-done:
+		if got != "green" {
+			t.Errorf("ResolveFallbackViaLookup = %q, want %q", got, "green")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("ResolveFallbackViaLookup hangs")
 	}
 }
 
@@ -268,7 +311,7 @@ func TestRegisterFallbackLiteralAmongNamedCandidates(t *testing.T) {
 }
 
 // TestAutoConsoleFallbackDefaultEnabled verifies console fallback is
-// automatic by default -- the library's original behavior, unchanged.
+// automatic by default.
 func TestAutoConsoleFallbackDefaultEnabled(t *testing.T) {
 	st := New()
 	if !st.AutoConsoleFallback() {
@@ -390,7 +433,7 @@ func TestFallbackChainCandidateOwnRuleWinsOverItsConsoleValue(t *testing.T) {
 	st := New()
 	st.RegisterThemeTagRaw("base", "yellow:-:B")
 	st.RegisterConsoleTagRaw("title", "cyan:-:U") // Title's console value
-	st.RegisterFallback("Title", true, "Base")     // but Title has its OWN rule -> Base
+	st.RegisterFallback("Title", true, "Base")    // but Title has its OWN rule -> Base
 	st.RegisterFallback("TitleWarn", true, "Title")
 
 	got := st.GetRawTagCode("TitleWarn")
@@ -442,7 +485,7 @@ func TestRegisterFallbackCandidateWithModifier(t *testing.T) {
 	st.RegisterFallback("Shadow", true, "{{|Screen:::D|}}")
 
 	got := st.GetRawTagCode("Shadow")
-	want := "white:black:-D"  // leading "-" on flags is the reset-then-apply marker; CodeToFlags strips it before parsing
+	want := "white:black:-D" // leading "-" on flags is the reset-then-apply marker; CodeToFlags strips it before parsing
 	if got != want {
 		t.Errorf("GetRawTagCode(Shadow) = %q, want %q", got, want)
 	}

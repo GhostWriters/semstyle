@@ -7,8 +7,9 @@ import (
 	"github.com/charmbracelet/colorprofile"
 )
 
-// preferredProfile stores the detected or forced color profile used when
-// rendering extended/hex colors. Detected from stderr at init; can be
+// preferredProfile is the color profile the host app should convert output to
+// before writing it to a terminal. semstyle itself always renders full color
+// and only keeps this value for the app. Detected from stderr at init; can be
 // overridden via SetPreferredProfile, or temporarily for one render via
 // RunWithProfile.
 //

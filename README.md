@@ -1,14 +1,14 @@
 # semstyle
 
-A small, dependency-light engine for **semantic terminal styling** in Go. Write text with
+A small engine for **semantic terminal styling** in Go. Write text with
 named, tag-based markup and resolve it to ANSI escape sequences at render time:
 
 ```go
 semstyle.ToANSI("{{|Error|}}failed{{[-]}}: {{[red::B]}}retry{{[-]}}")
 ```
 
-It depends only on `lipgloss`, `colorprofile`, and `tcell/color` for color resolution — no
-application, TTY, or config coupling.
+It has no application, TTY, or config coupling: it depends only on `lipgloss` and its ANSI
+helpers, plus `tcell/color` for color names.
 
 ## Tag format
 
@@ -31,9 +31,10 @@ Direct tags apply inline styling immediately: `{{[fg:bg:flags]}}…{{[-]}}`
 {{[-]}}             ← reset all styling
 ```
 
-**Color values** — any named ANSI color (`red`, `bright-blue`, …), hex (`#ff8800`), empty
-to leave the current color unchanged, `-` to reset that color to the terminal default, or
-`~` to hard-reset that color to the terminal default using a multi-parameter SGR sequence
+**Color values** — an ANSI color name (`red`, `bright-blue`, …) or its base16/base24 slot
+(`base08`, …), a 256-color index (`202`), a W3C color name (`orange`), hex (`#ff8800`),
+empty to leave the current color unchanged, `-` to reset that color to the terminal default,
+or `~` to hard-reset that color to the terminal default using a multi-parameter SGR sequence
 (useful when a compositor intercepts the standard single-parameter reset forms).
 
 The difference between `-` and `~` matters when compositing:
@@ -91,23 +92,22 @@ applied on top of the registered style:
 {{|Error::black|}}           ← bg overridden; fg left unchanged (empty field)
 {{|Error:-:black|}}          ← bg overridden; fg reset to terminal default
 {{|Error:yellow:-|}}         ← fg overridden; bg reset to terminal default
-{{|Error::-|}}               ← reset all attributes; fg and bg unchanged
-{{|Error::-B|}}              ← reset all attributes, then set bold; fg and bg unchanged
+{{|Error:::-|}}              ← reset all attributes; fg and bg unchanged
+{{|Error:::-B|}}             ← reset all attributes, then set bold; fg and bg unchanged
 ```
 
 ## Layout
 
-- **`semstyle`** (this package) — the pure-ANSI styling engine. No lipgloss dependency.
+- **`semstyle`** (this package) — the styling engine: tagged text in, ANSI text out.
   Import it alone if you only need tag-based styling and define styles in code.
 - **`semstyle/lg`** — lipgloss integration layer. Re-exports the full `semstyle` API so
   most TUI applications only need this one import. Adds `MaintainBackground`, `ToStyle`,
   `CodeToStyle`, `CodeToFlags`, and `StyleFlags`. See [lg/README.md](lg/README.md).
 - **`semstyle/theme`** — an optional layer that parses theme **files** (TOML) into style
-  maps for the engine. No lipgloss dependency. Import it only if you want file-driven
-  themes; it pulls in a TOML parser. See [theme/README.md](theme/README.md) and the
-  [Theming](#theming) section below.
+  maps for the engine. Import it only if you want file-driven themes; it pulls in a TOML
+  parser. See [theme/README.md](theme/README.md) and the [Theming](#theming) section below.
 
-They're one module, three packages. Pure-ANSI consumers import only `semstyle`; TUI
+They're one module, three packages. Programs that only print import `semstyle`; TUI
 applications typically import only `semstyle/lg` (which re-exports `semstyle`).
 
 ## Two ways to use it
@@ -132,7 +132,7 @@ configurations in one process (e.g. different themes for different surfaces):
 ```go
 s := semstyle.New()
 s.RegisterThemeTag("Title", "{{[magenta::B]}}")
-out := s.ToANSI("{{|Title|}}Report{{[-]}}")
+out := s.ToANSI("{{|Title|}}Report{{[-]}}", "") // "" = resolve against the theme map
 ```
 
 The package functions are thin delegators to `Default`, so the global API and the
@@ -145,15 +145,18 @@ Each `Styler` keeps two semantic maps:
 - **console map** — built-in / base tags (registered via `RegisterConsoleTag`).
 - **theme map** — overrides loaded from a theme; takes precedence over the console map.
 
-`ToANSI` without a prefix resolves against the console map; with a prefix it resolves
-theme-first with console fallback. Supply a theme map with `SetThemeMap` (or the `semtheme`
-companion package, which parses theme files into a map).
+`ToANSI` without a prefix resolves against the console map; with a prefix (`""` for the
+main theme) it resolves theme-first with console fallback. Supply a theme map with
+`SetThemeMap` (or the `semtheme` companion package, which parses theme files into a map).
+Tag names are case-insensitive.
 
 ### Tag fallbacks
 
 `RegisterFallback(name, followChains, candidates...)` declares one or more fallback
-candidates for `name`: when `name` isn't registered in either map, resolution tries each
-candidate in order and uses the first that resolves.
+candidates for `name`: when `name` has no value of its own in the map a lookup is for,
+resolution tries each candidate in order and uses the first that resolves. For a theme
+lookup, a rule stands in for the [automatic console fallback](#automatic-console-fallback):
+a console tag that shares `name` is no longer picked up.
 
 ```go
 semstyle.RegisterConsoleTag("Title", "{{[black::U]}}")
@@ -165,8 +168,8 @@ semstyle.ToANSI("{{|TitleWarn|}}text{{[-]}}") // renders using Title's style
 This applies everywhere a tag name is resolved — `ToANSI`/`ToTags` (inline `{{|name|}}`
 text), `GetRawTagCode`, and `GetColorDefinition` — not just one call site, so a caller
 that references `TitleWarn` by name in a dozen different places gets the fallback for
-free without threading resolution logic through each of them. A tag's own value always
-wins over its fallback when both are registered.
+free without threading resolution logic through each of them. A tag's own value in that map
+always wins over its fallback.
 
 `followChains` controls whether a candidate that isn't itself directly registered also
 follows its own separate `RegisterFallback` rule in turn:
@@ -208,9 +211,9 @@ load/switch. Call `ClearFallbacks()` explicitly if a caller does want to reset t
 
 By default, a theme-mode lookup (`ToANSI`/`ToTags` with a prefix, `GetRawTagCode`,
 `GetColorDefinition`) that doesn't find a tag in the theme map automatically falls
-through to the console map — the library's original behavior. This can surprise a theme
-author who simply forgot to define a tag: the color that appears comes from whatever
-unrelated console-map entry happens to share that name, not from the active theme.
+through to the console map. This can surprise a theme author who simply forgot to define a
+tag: the color that appears comes from whatever unrelated console-map entry happens to share
+that name, not from the active theme.
 
 `SetAutoConsoleFallback(false)` disables that automatic tier, so an undefined theme tag
 resolves to nothing (unstyled) instead — a missing definition becomes visible rather
@@ -407,6 +410,7 @@ import (
 data, _ := os.ReadFile("midnight.theme")
 defaults, _ := semtheme.RegisterInto(data, "") // parse + register into the Default styler
 // `defaults` is the theme's opaque [defaults] table (map[string]any) for your app to interpret.
+fmt.Println(semstyle.ToANSI("{{|Title|}}Report{{[-]}}", ""))
 ```
 
 A theme file carries `[metadata]`, an optional `[palette]` (reusable `$vars`), `[styles]`
@@ -419,7 +423,8 @@ theme-file format are in [theme/README.md](theme/README.md).
 
 - **Delimiters** and **hyperlink tags** are per-`Styler`; the package-level standard
   delimiter values seed each new `Styler`.
-- The detected **color profile** is process-wide — it describes the output terminal, not an
-  individual style configuration.
+- Rendered text always carries its **full colors**. Converting them to what the terminal
+  supports is up to the program, e.g. with `colorprofile.Writer`; `GetPreferredProfile` gives
+  the profile detected for stderr, process-wide.
 - Hard-reset constants (`CodeHardReset`, etc.) are multi-parameter SGR variants useful when
   a compositor intercepts single-parameter resets.

@@ -1,8 +1,8 @@
 // Package semlg provides lipgloss integration for semstyle.
 //
-// It bridges the pure-ANSI [semstyle] engine and [lipgloss] styles, letting you
-// apply semstyle tag codes directly to lipgloss style values and maintain
-// background colors across ANSI resets when compositing TUI components.
+// It bridges the [semstyle] engine and [lipgloss] styles, letting you apply
+// semstyle tag codes directly to lipgloss style values and maintain background
+// colors across ANSI resets when compositing TUI components.
 //
 // # Style conversion
 //

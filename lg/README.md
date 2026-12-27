@@ -102,10 +102,12 @@ method applies all flags to a lipgloss style in one call:
 
 In addition to the lipgloss-specific functions above (`ToANSIOnBackground`,
 `MaintainBackground`, `ToStyle`, `CodeToStyle`, `CodeToFlags`, `ResetFlags`, `StyleFlags`),
-all `semstyle` package-level functions, constants, and variables are available directly:
+all `semstyle` package-level functions, constants, and variables are available directly,
+apart from the hook variables (`RenderPolicy`, `HyperlinkModeFunc`, `HyperlinkEligibleFunc`),
+which you set on `semstyle` itself:
 `ToANSI`, `ToTags`, `ToPlain`, `StripTags`, `StripANSI`, `Sprintf`, `ToColor`,
 `ToColorStr`, `WrapSemantic`, `WrapDirect`, `RegisterConsoleTag`, `RegisterThemeTag`,
-`RegisterHyperlinkTag`, `BuildColorMap`, `ClearThemeMap`, `SetThemeMap`, `SetRenderPolicy`,
+`RegisterHyperlinkTag`, `ClearThemeMap`, `SetThemeMap`, `SetRenderPolicy`,
 `SetDelimiters`, `GetPreferredProfile`, `SetPreferredProfile`, the tint functions
 (`RegisterTint`, `ReleaseTintKey`, `SetActiveTint`, `RunWithTint`, `WithTint`, `SetDeferTints`, `ResolveTints`,
 `ResolveColor`, `ResolveColorWithDefault`, `BrightPlaceholder`, …), `Default`, `New`, all

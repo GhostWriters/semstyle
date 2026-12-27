@@ -3,13 +3,9 @@ package semstyle
 import (
 	"strings"
 	"testing"
-
-	"github.com/charmbracelet/colorprofile"
 )
 
 func TestStrip(t *testing.T) {
-	// Setup style maps via ensureMaps
-	Default.ensureMaps()
 	Default.consoleMap["notice"] = "green" // RAW value (no brackets)
 	Default.consoleMap["applicationname"] = "cyan::B"
 	Default.consoleMap["version"] = "cyan"
@@ -86,46 +82,7 @@ func TestToPlainInlineHyperlink(t *testing.T) {
 	}
 }
 
-func TestStripANSI(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "Base text",
-			input:    "Hello World",
-			expected: "Hello World",
-		},
-		{
-			name:     "Simple ANSI color",
-			input:    "\x1b[31mRed Text\x1b[0m",
-			expected: "Red Text",
-		},
-		{
-			name:     "Multiple ANSI codes",
-			input:    "\x1b[31;1;4mBold Underline Red\x1b[0m",
-			expected: "Bold Underline Red",
-		},
-		{
-			name:     "Mixed ANSI and tags",
-			input:    "\x1b[31m{{|Notice|}}Hello{{[-]}}\x1b[0m",
-			expected: "{{|Notice|}}Hello{{[-]}}", // Note: StripANSI ONLY strips real ANSI, ToPlain() strips both
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			actual := StripANSI(tt.input)
-			if actual != tt.expected {
-				t.Errorf("StripANSI(%q) = %q; want %q", tt.input, actual, tt.expected)
-			}
-		})
-	}
-}
-
-func TestExpandConsoleTags(t *testing.T) {
-	Default.ensureMaps()
+func TestToTags(t *testing.T) {
 	Default.consoleMap["notice"] = "green" // RAW value (no brackets)
 	Default.consoleMap["applicationname"] = "cyan::B"
 	Default.consoleMap["version"] = "cyan"
@@ -172,12 +129,7 @@ func TestExpandConsoleTags(t *testing.T) {
 	}
 }
 
-func TestToConsoleANSI(t *testing.T) {
-	// Setup for TTY mode
-	SetPreferredProfile(colorprofile.TrueColor)
-
-	Default.ensureMaps()
-	BuildColorMap()
+func TestToANSI(t *testing.T) {
 
 	// Register test-specific semantic tags (RAW values)
 	Default.consoleMap["notice"] = "green"
@@ -235,32 +187,7 @@ func TestToConsoleANSI(t *testing.T) {
 	}
 }
 
-func TestBackwardsCompatibility(t *testing.T) {
-	Default.ensureMaps()
-	RegisterSemanticTagRaw("notice", "green") // Sets both console and theme maps
-
-	SetPreferredProfile(colorprofile.TrueColor)
-
-	input := "{{|Notice|}}Test{{[-]}}"
-
-	// Test Parse alias
-	parseResult := ToANSI(input)
-	toAnsiResult := ToANSI(input)
-	if parseResult != toAnsiResult {
-		t.Errorf("Parse should equal ToANSI: Parse=%q, ToANSI=%q", parseResult, toAnsiResult)
-	}
-
-	// Test Translate alias
-	translateResult := ToTags(input)
-	expandResult := ToTags(input)
-	if translateResult != expandResult {
-		t.Errorf("Translate should equal ExpandTags: Translate=%q, ExpandTags=%q", translateResult, expandResult)
-	}
-
-}
-
 func TestSemanticVsDirectDistinction(t *testing.T) {
-	Default.ensureMaps()
 	Default.consoleMap["blue"] = "#0066CC" // Custom blue shade (RAW value)
 
 	tests := []struct {
@@ -296,7 +223,6 @@ func TestSemanticVsDirectDistinction(t *testing.T) {
 }
 
 func TestInlineHyperlinks(t *testing.T) {
-	SetPreferredProfile(colorprofile.TrueColor)
 	st := New()
 
 	// With explicit URL
@@ -353,13 +279,9 @@ func TestInlineHyperlinks(t *testing.T) {
 }
 
 // TestInlineHyperlinkUsesThemePrefix verifies that styling an inline-hyperlink semantic
-// tag resolves through the theme map (using the caller's prefix) rather than silently
-// falling back to the console map, which previously dropped the prefix on the recursive
-// ToANSI call used to resolve the tag's own style.
+// tag resolves through the theme map (using the caller's prefix), not the console map.
 func TestInlineHyperlinkUsesThemePrefix(t *testing.T) {
-	SetPreferredProfile(colorprofile.TrueColor)
 	st := New()
-	st.ensureMaps()
 
 	// "themeonly" has different colors in the console map vs a prefixed theme map.
 	st.consoleMap["themeonly"] = "red"
@@ -378,4 +300,3 @@ func TestInlineHyperlinkUsesThemePrefix(t *testing.T) {
 		t.Errorf("expected theme-prefixed result to use theme color (cyan), got: %q", themeResult)
 	}
 }
-

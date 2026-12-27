@@ -43,18 +43,43 @@ func (st *Styler) rebuildRegexes() {
 		`(?P<content>` + field + `(?::` + field + `(?::` + field + `)?)?)` +
 		`(?::(?P<label>[^` + closingChar + `]*))?` +
 		dirEscSuf)
+
+	st.resetRegex = regexp.MustCompile(dirEscPre + `(?:-|reset)` + dirEscSuf +
+		`|` + semEscPre + `(?:-|reset)` + semEscSuf)
+
+	st.delimitedRegex = regexp.MustCompile(fmt.Sprintf(
+		`(?:%s(?P<semantic>[A-Za-z0-9_]+(?::[A-Za-z0-9_:\-#;~]*)?)%s|%s(?P<direct>[A-Za-z0-9_:\-#;~]+)%s)`,
+		semEscPre, semEscSuf, dirEscPre, dirEscSuf))
+
+	st.mu.Lock()
+	st.rebuildHyperlinkRegexLocked()
+	st.mu.Unlock()
+}
+
+// rebuildHyperlinkRegexLocked recompiles the regex matching a registered hyperlink tag,
+// its content, and the reset that ends it. Callers must already hold st.mu (write lock).
+func (st *Styler) rebuildHyperlinkRegexLocked() {
+	if len(st.hyperlinkTags) == 0 {
+		st.hyperlinkRegex = nil
+		return
+	}
+	names := make([]string, 0, len(st.hyperlinkTags))
+	for name := range st.hyperlinkTags {
+		names = append(names, regexp.QuoteMeta(name))
+	}
+	st.hyperlinkRegex = regexp.MustCompile(`(?i:` + regexp.QuoteMeta(st.semPre) +
+		`(?:` + strings.Join(names, "|") + `)` + regexp.QuoteMeta(st.semSuf) + `)` +
+		`(.*?)(?:` + st.resetRegex.String() + `)`)
+}
+
+// hasTag reports whether s can hold a tag of this Styler.
+func (st *Styler) hasTag(s string) bool {
+	return strings.Contains(s, st.semPre) || strings.Contains(s, st.dirPre)
 }
 
 // GetDelimitedRegex returns a regex matching both semantic and direct tags for this Styler.
 func (st *Styler) GetDelimitedRegex() *regexp.Regexp {
-	semEscPre := regexp.QuoteMeta(st.semPre)
-	semEscSuf := regexp.QuoteMeta(st.semSuf)
-	dirEscPre := regexp.QuoteMeta(st.dirPre)
-	dirEscSuf := regexp.QuoteMeta(st.dirSuf)
-
-	pattern := fmt.Sprintf(`(?:%s(?P<semantic>[A-Za-z0-9_]+(?::[A-Za-z0-9_:\-#;~]*)?)%s|%s(?P<direct>[A-Za-z0-9_:\-#;~]+)%s)`,
-		semEscPre, semEscSuf, dirEscPre, dirEscSuf)
-	return regexp.MustCompile(pattern)
+	return st.delimitedRegex
 }
 
 // GetDirectRegex returns the direct-tag regex for this Styler.
@@ -65,6 +90,9 @@ func (st *Styler) GetDirectRegex() *regexp.Regexp {
 // StripTags removes all semantic and direct tags from s, leaving plain text and any
 // existing ANSI sequences untouched.
 func (st *Styler) StripTags(s string) string {
+	if !st.hasTag(s) {
+		return s
+	}
 	s = st.semanticRegex.ReplaceAllString(s, "")
 	s = st.directRegex.ReplaceAllString(s, "")
 	return s
@@ -87,16 +115,13 @@ func SetDelimiters(semPre, semSuf, dirPre, dirSuf string) {
 	Default.SetDelimiters(semPre, semSuf, dirPre, dirSuf)
 }
 
-// Package-level delimiter helpers delegate to Default.
+// --- package-level delegators to Default ---
+
 func GetDelimitedRegex() *regexp.Regexp { return Default.GetDelimitedRegex() }
 func GetDirectRegex() *regexp.Regexp    { return Default.GetDirectRegex() }
 func WrapSemantic(name string) string   { return Default.WrapSemantic(name) }
 func WrapDirect(code string) string     { return Default.WrapDirect(code) }
 
-// ToTags resolves semantic tags to direct tags using the console map (no prefix), or the
-// theme map when a prefix is provided. Stops short of ANSI conversion — useful when the
-// output will be passed to a compositor or TUI renderer that understands direct tags.
-//
 // stripSemanticLabel removes the label (5th colon-field) from a semantic tag content string,
 // returning only the name + up to 3 modifier fields (fg:bg:flags). Label presence requires
 // exactly 4 colons: name:fg:bg:flags:label — fewer colons means no label.
@@ -134,9 +159,13 @@ func semLabelFrom(content string) (string, bool) {
 	return "", false
 }
 
-// ToTags(s)         — console map, no prefix
-// ToTags(s, "")     — theme map, no prefix (theme-first with console fallback)
-// ToTags(s, "pfx")  — theme map, prefix-qualified lookup
+// ToTags resolves semantic tags to direct tags using the console map (no prefix), or the
+// theme map when a prefix is provided. Stops short of ANSI conversion — useful when the
+// output will be passed to a compositor or TUI renderer that understands direct tags.
+//
+//   - ToTags(s)        — console map, no prefix
+//   - ToTags(s, "")    — theme map, no prefix (theme-first with console fallback)
+//   - ToTags(s, "pfx") — theme map, prefix-qualified lookup
 func (st *Styler) ToTags(s string, prefix ...string) string {
 	if len(prefix) == 0 {
 		return st.ExpandTagsWithMap(s, st.consoleMap, true, "")
@@ -149,7 +178,9 @@ func (st *Styler) ToTags(s string, prefix ...string) string {
 // no prefix is given (see SetActiveThemePrefix). Expansion repeats up to 8 passes so tag
 // values that themselves reference other tags resolve correctly.
 func (st *Styler) ExpandTagsWithMap(text string, styleMap map[string]string, stripUnresolvable bool, prefix string) string {
-	st.ensureMaps()
+	if !strings.Contains(text, st.semPre) {
+		return text
+	}
 	prefix = strings.ToLower(prefix)
 
 	st.mu.RLock()
@@ -177,14 +208,7 @@ func (st *Styler) ExpandTagsWithMap(text string, styleMap map[string]string, str
 			rawCode, ok := st.lookupRaw(styleMap, prefix, content, isolated)
 
 			if ok {
-				// If the stored value already contains delimiters it is a multi-tag
-				// string; return it as-is rather than re-wrapping as a single tag.
-				var result string
-				if strings.Contains(rawCode, st.dirPre) || strings.Contains(rawCode, st.semPre) {
-					result = rawCode
-				} else {
-					result = st.WrapDirect(rawCode)
-				}
+				result := st.tagged(rawCode)
 				if modifiers != "" {
 					result += st.WrapDirect(modifiers)
 				}
@@ -216,42 +240,17 @@ func (st *Styler) ExpandTagsWithMap(text string, styleMap map[string]string, str
 // hyperlink, using the content's plain text as the destination.
 func (st *Styler) processHyperlinks(text string) string {
 	st.mu.RLock()
-	n := len(st.hyperlinkTags)
-	names := make([]string, 0, n)
-	for name := range st.hyperlinkTags {
-		names = append(names, regexp.QuoteMeta(name))
-	}
+	re := st.hyperlinkRegex
 	st.mu.RUnlock()
-	if n == 0 {
+	// Label and destination are the same string here (whole tag content is the URL),
+	// so HyperlinkModeAuto has nothing extra to show beyond HyperlinkModeInline -- only
+	// HyperlinkModeOff (skip the OSC8 wrap entirely) makes a visible difference.
+	if re == nil || !re.MatchString(text) || st.resolveHyperlinkMode() == HyperlinkModeOff {
 		return text
 	}
 
-	semEscPre := regexp.QuoteMeta(st.semPre)
-	semEscSuf := regexp.QuoteMeta(st.semSuf)
-	dirEscPre := regexp.QuoteMeta(st.dirPre)
-	dirEscSuf := regexp.QuoteMeta(st.dirSuf)
-
-	tagAlt := strings.Join(names, "|")
-	pattern := fmt.Sprintf(`((?i)%s(?:%s)%s)(.*?)(%s-%s|%sreset%s|%s-%s)`,
-		semEscPre, tagAlt, semEscSuf,
-		dirEscPre, dirEscSuf,
-		semEscPre, semEscSuf,
-		semEscPre, semEscSuf)
-
-	re := regexp.MustCompile(pattern)
-
 	return re.ReplaceAllStringFunc(text, func(match string) string {
-		subMatch := re.FindStringSubmatch(match)
-		if len(subMatch) < 4 {
-			return match
-		}
-		// Label and destination are the same string here (whole tag content is the URL),
-		// so HyperlinkModeAuto has nothing extra to show beyond HyperlinkModeInline -- only
-		// HyperlinkModeOff (skip the OSC8 wrap entirely) makes a visible difference.
-		if st.resolveHyperlinkMode() == HyperlinkModeOff {
-			return match
-		}
-		urlDestination := st.ToPlain(subMatch[2])
+		urlDestination := st.ToPlain(re.FindStringSubmatch(match)[1])
 		linkStyle := lipgloss.NewStyle().Hyperlink(urlDestination)
 		return linkStyle.Render(match)
 	})
@@ -259,7 +258,8 @@ func (st *Styler) processHyperlinks(text string) string {
 
 // RenderPolicy, when set, is consulted by ToANSI: if it returns false the text is
 // stripped instead of rendered. The host app sets this to encode its TTY/TUI policy;
-// when nil the engine always renders.
+// when nil the engine always renders. It applies to every Styler without a policy of its
+// own (see SetRenderPolicy).
 var RenderPolicy func() bool
 
 // HyperlinkMode selects how processInlineHyperlinks renders an inline hyperlink tag's
@@ -268,14 +268,13 @@ type HyperlinkMode int
 
 const (
 	// HyperlinkModeInline renders only the styled label, OSC8-wrapped; the URL itself is
-	// never shown. This is the mode the engine always used before HyperlinkModeFunc
-	// existed, and stays the default when HyperlinkModeFunc is nil.
+	// never shown. The default when HyperlinkModeFunc is nil.
 	HyperlinkModeInline HyperlinkMode = iota
 	// HyperlinkModeOff renders the label as plain styled text with no OSC8 escape at all.
 	HyperlinkModeOff
-	// HyperlinkModeAuto renders the styled label followed by " (url)", both OSC8-wrapped
-	// to the same destination; the parenthesized URL is faint/unstyled so the pairing
-	// stays legible from punctuation alone even with color stripped (e.g. a log file).
+	// HyperlinkModeAuto renders the styled label followed by " (url)". Only the URL,
+	// drawn faint, is OSC8-wrapped; the pairing stays legible from punctuation alone even
+	// with color stripped (e.g. a log file).
 	HyperlinkModeAuto
 )
 
@@ -320,11 +319,14 @@ func (st *Styler) ToANSI(s string, prefix ...string) string {
 // its literal hex value where set. Falls through to ToANSI's normal
 // behavior when ctx carries no tint.
 func (st *Styler) ToANSICtx(ctx context.Context, s string, prefix ...string) string {
-	if RenderPolicy != nil && !RenderPolicy() {
+	if !st.renders() {
 		return st.ToPlain(s)
 	}
+	if !st.hasTag(s) {
+		return s
+	}
 	s = st.processHyperlinks(s)
-	s = st.processInlineHyperlinks(s, prefix...)
+	s = st.processInlineHyperlinks(ctx, s, prefix...)
 	s = st.ToTags(s, prefix...)
 	return st.processDirectTagsCtx(ctx, s)
 }
@@ -333,9 +335,7 @@ func (st *Styler) ToANSICtx(ctx context.Context, s string, prefix ...string) str
 // plain undecorated text. Inline hyperlink tags (with a URL field) keep their content
 // (the display text) rather than being stripped along with the tag.
 func (st *Styler) ToPlain(s string) string {
-	s = st.semanticRegex.ReplaceAllString(s, "")
-	s = st.directRegex.ReplaceAllString(s, "")
-	return StripANSI(s)
+	return StripANSI(st.StripTags(s))
 }
 
 // processInlineHyperlinks handles tags with an explicit URL field:
@@ -347,18 +347,13 @@ func (st *Styler) ToPlain(s string) string {
 // display text. An empty URL field uses the content as both destination and display text
 // (matching RegisterHyperlinkTag's behavior). Tags without this field are left untouched
 // for later processing.
-func (st *Styler) processInlineHyperlinks(text string, prefix ...string) string {
+func (st *Styler) processInlineHyperlinks(ctx context.Context, text string, prefix ...string) string {
 	dirContentIdx := st.directRegex.SubexpIndex("content")
 	dirLabelIdx := st.directRegex.SubexpIndex("label")
 	semContentIdx := st.semanticRegex.SubexpIndex("content")
 	if dirContentIdx < 0 || dirLabelIdx < 0 || semContentIdx < 0 {
 		return text
 	}
-
-	resetPat := regexp.MustCompile(
-		regexp.QuoteMeta(st.dirPre) + `(?:-|` + regexp.QuoteMeta(CodeReset) + `)` + regexp.QuoteMeta(st.dirSuf) + `|` +
-			regexp.QuoteMeta(st.semPre) + `(?:-|reset)` + regexp.QuoteMeta(st.semSuf),
-	)
 
 	var out strings.Builder
 	consumed := 0
@@ -405,7 +400,7 @@ func (st *Styler) processInlineHyperlinks(text string, prefix ...string) string 
 			isSemantic = true
 		}
 
-		resetLoc := resetPat.FindStringIndex(slice[tagEnd:])
+		resetLoc := st.resetRegex.FindStringIndex(slice[tagEnd:])
 		if resetLoc == nil {
 			out.WriteString(slice[:tagEnd])
 			consumed += tagEnd
@@ -419,9 +414,9 @@ func (st *Styler) processInlineHyperlinks(text string, prefix ...string) string 
 
 		var styleANSI string
 		if isSemantic {
-			styleANSI = st.ToANSI(st.semPre+styleCode+st.semSuf, prefix...)
+			styleANSI = st.ToANSICtx(ctx, st.semPre+styleCode+st.semSuf, prefix...)
 		} else {
-			styleANSI = st.parseStyleCodeToANSI(styleCode)
+			styleANSI = styleCodeToANSI(ctx, styleCode)
 		}
 
 		mode := st.resolveHyperlinkMode()
@@ -442,21 +437,15 @@ func (st *Styler) processInlineHyperlinks(text string, prefix ...string) string 
 		case HyperlinkModeAuto:
 			// Only the parenthesized URL is the clickable hyperlink here -- the label is
 			// plain styled text, matching how a reader distinguishes "this is the display
-			// text" from "this is the destination" when color is unavailable (see the
-			// design note on HyperlinkModeAuto): making the label itself a link too would
-			// blur that distinction back together, plus giving the terminal two separate
-			// clickable targets for what's really one destination.
-			h := fnv.New32a()
-			_, _ = h.Write([]byte(url))
-			linkID := fmt.Sprintf("id=%d", h.Sum32())
+			// text" from "this is the destination" when color is unavailable: making the
+			// label itself a link too would blur that distinction back together, plus
+			// giving the terminal two separate clickable targets for what's really one
+			// destination.
 			plainLabel := styleANSI + label + CodeReset
-			dimURL := lipgloss.NewStyle().Faint(true).Hyperlink(url, linkID).Render(url)
+			dimURL := lipgloss.NewStyle().Faint(true).Hyperlink(url, linkID(url)).Render(url)
 			rendered = plainLabel + " (" + dimURL + ")"
 		default: // HyperlinkModeInline
-			h := fnv.New32a()
-			_, _ = h.Write([]byte(url))
-			linkID := fmt.Sprintf("id=%d", h.Sum32())
-			rendered = lipgloss.NewStyle().Hyperlink(url, linkID).Render(styleANSI + label + CodeReset)
+			rendered = lipgloss.NewStyle().Hyperlink(url, linkID(url)).Render(styleANSI + label + CodeReset)
 		}
 
 		out.WriteString(slice[:tagStart])
@@ -468,8 +457,16 @@ func (st *Styler) processInlineHyperlinks(text string, prefix ...string) string 
 	return out.String()
 }
 
+// linkID returns the OSC 8 "id" parameter for url, so a terminal treats the pieces of one
+// wrapped or split link as the same link.
+func linkID(url string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(url))
+	return fmt.Sprintf("id=%d", h.Sum32())
+}
+
 // processDirectTagsCtx converts remaining direct tags {{[code]}} to ANSI
-// sequences, threading ctx through to parseStyleCodeToANSICtx so a
+// sequences, threading ctx through to styleCodeToANSI so a
 // registered tint (see WithTint) can override the 16 standard ANSI color
 // names. Inline hyperlink tags (those with a label field) are handled
 // before this by processInlineHyperlinks and are not present in the text
@@ -482,7 +479,7 @@ func (st *Styler) processDirectTagsCtx(ctx context.Context, text string) string 
 		if len(subMatch) <= contentIdx {
 			return ""
 		}
-		return st.parseStyleCodeToANSICtx(ctx, subMatch[contentIdx])
+		return styleCodeToANSI(ctx, subMatch[contentIdx])
 	})
 }
 
