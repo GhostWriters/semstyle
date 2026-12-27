@@ -19,8 +19,8 @@ func TestRegisterConsoleTagMultiPart(t *testing.T) {
 	}
 }
 
-// TestRegisterConsoleTagSinglePart verifies that a single-tag value still strips
-// and re-wraps correctly (the normal path is unchanged).
+// TestRegisterConsoleTagSinglePart verifies that a single-tag value strips and re-wraps
+// correctly.
 func TestRegisterConsoleTagSinglePart(t *testing.T) {
 	st := New()
 	st.RegisterConsoleTag("notice", "{{[green]}}")
@@ -87,6 +87,27 @@ func TestRegisterConsoleTagMultiPartFgBg(t *testing.T) {
 	want := "{{[-]}}{{[white:red]}}"
 	if got != want {
 		t.Errorf("ToTags multi-part fg+bg: got %q, want %q", got, want)
+	}
+}
+
+// TestMultiPartDefinitions verifies a value of several tags stays usable where it's looked
+// up as a definition, and as the base of a fallback with a modifier or as its literal.
+func TestMultiPartDefinitions(t *testing.T) {
+	const stamp = "{{[-]}}{{[gray::D]}}"
+	st := New()
+	st.RegisterConsoleTag("Stamp", stamp)
+	st.RegisterFallback("Underlined", true, "{{|Stamp:::U|}}")
+	st.RegisterFallback("Literal", true, stamp)
+
+	for name, tt := range map[string]struct{ got, want string }{
+		"GetColorDefinition":        {st.GetColorDefinition("Stamp"), stamp},
+		"GetConsoleColorDefinition": {st.GetConsoleColorDefinition("Stamp"), stamp},
+		"fallback with a modifier":  {st.ToTags("{{|Underlined|}}", ""), stamp + "{{[::U]}}"},
+		"literal fallback":          {st.ToTags("{{|Literal|}}", ""), stamp},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("%s: got %q, want %q", name, tt.got, tt.want)
+		}
 	}
 }
 

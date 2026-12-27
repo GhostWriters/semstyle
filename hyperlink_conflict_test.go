@@ -1,9 +1,9 @@
 package semstyle
 
 import (
+	"github.com/charmbracelet/colorprofile"
 	"strings"
 	"testing"
-	"github.com/charmbracelet/colorprofile"
 )
 
 func TestHyperlinkRegisteredAndExplicit(t *testing.T) {

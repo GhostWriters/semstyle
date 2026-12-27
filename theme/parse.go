@@ -1,12 +1,9 @@
-// Package semtheme parses theme files (TOML) into resolved semantic style maps for the
-// semstyle engine. It is the optional theming layer: it depends on semstyle (for tag
-// delimiters and registration) but knows nothing about app config, file paths, or logging —
-// those concerns stay in the host application, which discovers theme data and feeds it here.
 package semtheme
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/GhostWriters/semstyle"
@@ -142,7 +139,7 @@ func (tf ThemeFile) ColorInfo() ColorInfo {
 				}
 			}
 		}
-		sort.Strings(info.Extra)
+		slices.Sort(info.Extra)
 	}
 	info.Kind = ColorsMonochrome
 	if len(info.Extra) > 0 {
@@ -209,6 +206,20 @@ func substitutePaletteVars(s string, palette map[string]string) string {
 	return b.String()
 }
 
+// styleKey returns the key in styles that name refers to: name itself, else one that only
+// differs in case, as tag names ignore it.
+func styleKey(styles map[string]string, name string) (key string, ok bool) {
+	if _, ok := styles[name]; ok {
+		return name, true
+	}
+	for k := range styles {
+		if strings.EqualFold(k, name) && (!ok || k < key) {
+			key, ok = k, true
+		}
+	}
+	return key, ok
+}
+
 // resolveThemeValue recursively resolves a theme value string, handling semantic references
 // and overrides, returning a raw fg:bg:flags style string.
 func resolveThemeValue(raw string, rawValues map[string]string, visiting map[string]bool,
@@ -218,6 +229,7 @@ func resolveThemeValue(raw string, rawValues map[string]string, visiting map[str
 	var finalFlags string
 	var flagsWereReset bool
 
+	// mergeStyle merges one tag or raw style code over what's resolved so far.
 	mergeStyle := func(styleStr string) {
 		inner := styleStr
 		switch {
@@ -232,16 +244,9 @@ func resolveThemeValue(raw string, rawValues map[string]string, visiting map[str
 		case "-":
 			inner = "-:-:-"
 		case "~":
-			// Hard reset, per field: CodeToStyle's exact "~" fast path never
-			// sees this once expanded (it only matches a lone, un-suffixed
-			// "~"), but the field-level "~" case it also implements
-			// (explicit empty Color per channel) is exactly equivalent for
-			// rendering purposes, and -- unlike the fast path -- leaves a
-			// distinguishable, explicitly-empty Color rather than an unset
-			// lipgloss.NoColor{} zero value. That distinction is what lets a
-			// caller like DS2's "no explicit background -> inherit Dialog's"
-			// convention (a plain lipgloss.NoColor{} check) tell an author's
-			// deliberate "~" apart from simply never specifying a color.
+			// Hard reset, per field: renders the same as a lone "~", and
+			// leaves each color explicitly set to "~", so a caller can tell
+			// it apart from a style that doesn't name a color.
 			inner = "~:~:"
 		}
 
@@ -262,6 +267,18 @@ func resolveThemeValue(raw string, rawValues map[string]string, visiting map[str
 				flagsWereReset = true
 			}
 			finalFlags += flagStr
+		}
+	}
+
+	// mergeResolved merges a value from the engine: a raw style code, or one
+	// or more direct tags in the engine's delimiters.
+	mergeResolved := func(value string) {
+		tags := semstyle.GetDirectRegex().FindAllString(value, -1)
+		if len(tags) == 0 {
+			tags = []string{value}
+		}
+		for _, tag := range tags {
+			mergeStyle(tag)
 		}
 	}
 
@@ -298,82 +315,45 @@ func resolveThemeValue(raw string, rawValues map[string]string, visiting map[str
 			mergeStyle(tag)
 		} else if strings.HasPrefix(tag, semPre) {
 			refKey := strings.TrimSuffix(strings.TrimPrefix(tag, semPre), semSuf)
+			semanticRef, modifiers, _ := strings.Cut(refKey, ":")
 
-			semanticRef := refKey
-			modifiers := ""
-			if idx := strings.IndexByte(refKey, ':'); idx >= 0 {
-				semanticRef = refKey[:idx]
-				modifiers = refKey[idx+1:]
+			// resolveStyle resolves the theme's own style named key.
+			resolveStyle := func(key string) (string, error) {
+				visiting[key] = true
+				defer delete(visiting, key)
+				return resolveThemeValue(rawValues[key], rawValues, visiting, semPre, semSuf, dirPre, dirSuf)
 			}
 
-			targetKey := semanticRef
-			if _, exists := rawValues[targetKey]; exists {
-				if visiting[targetKey] {
-					return "", fmt.Errorf("circular reference to %q in theme", targetKey)
+			key, defined := styleKey(rawValues, semanticRef)
+			if visiting[key] {
+				if key == semanticRef {
+					return "", fmt.Errorf("circular reference to %q in theme", key)
 				}
-				visiting[targetKey] = true
-				resolvedRef, err := resolveThemeValue(rawValues[targetKey], rawValues, visiting,
-					semPre, semSuf, dirPre, dirSuf)
-				delete(visiting, targetKey)
+				// In other case, the name can still mean the global tag.
+				defined = false
+			}
+			if defined {
+				resolvedRef, err := resolveStyle(key)
 				if err != nil {
 					return "", err
 				}
 				mergeStyle(resolvedRef)
-				if modifiers != "" {
-					mergeStyle(modifiers)
-				}
-				cur = cur[end:]
-				continue
-			}
-
-			// targetKey has no definition of its own in this theme (e.g. it was
-			// deliberately omitted in favor of a registered RegisterFallback rule).
-			// Honor that rule against this theme's own rawValues before falling
-			// through to the console map, so a reference to an omitted-but-
-			// fallback-registered tag resolves the same way a direct lookup of
-			// that tag would.
-			if raw, ok := semstyle.ResolveFallbackViaLookup(targetKey, func(cand string) (string, bool) {
-				// cand is lowercased (fallback candidates are stored
-				// lowercase); rawValues keys are theme-authored case
-				// (typically PascalCase), so match case-insensitively.
-				var key string
-				var v string
-				var exists bool
-				for k, val := range rawValues {
-					if strings.EqualFold(k, cand) {
-						key, v, exists = k, val, true
-						break
-					}
-				}
-				if !exists {
+			} else if raw, ok := semstyle.ResolveFallbackViaLookup(semanticRef, func(cand string) (string, bool) {
+				key, ok := styleKey(rawValues, cand)
+				if !ok || visiting[key] {
 					return "", false
 				}
-				if visiting[key] {
-					return "", false
-				}
-				visiting[key] = true
-				resolvedCand, err := resolveThemeValue(v, rawValues, visiting, semPre, semSuf, dirPre, dirSuf)
-				delete(visiting, key)
-				if err != nil {
-					return "", false
-				}
-				return resolvedCand, true
+				resolvedCand, err := resolveStyle(key)
+				return resolvedCand, err == nil
 			}); ok {
-				mergeStyle(raw)
-				if modifiers != "" {
-					mergeStyle(modifiers)
-				}
-				cur = cur[end:]
-				continue
-			}
-
-			// Fallback to global semantic tags (e.g. Notice, Success). Re-wrap in the
-			// engine's standard delimiters so ExpandConsoleTags can resolve it regardless
-			// of the file-specific delimiters in use.
-			standardTag := semstyle.SemanticPrefix + semanticRef + semstyle.SemanticSuffix
-			expanded := semstyle.ToTags(standardTag)
-			if expanded != standardTag && expanded != "" {
-				mergeStyle(expanded)
+				// This theme leaves semanticRef out in favor of its registered
+				// RegisterFallback rule, which the theme's own styles satisfy
+				// before the console map does, as in a direct lookup of that tag.
+				mergeResolved(raw)
+			} else {
+				// A global semantic tag (e.g. Notice, Success), in the engine's
+				// delimiters whatever the file uses.
+				mergeResolved(semstyle.ToTags(semstyle.WrapSemantic(semanticRef)))
 			}
 			if modifiers != "" {
 				mergeStyle(modifiers)
@@ -391,7 +371,8 @@ func resolveThemeValue(raw string, rawValues map[string]string, visiting map[str
 }
 
 // ResolveValue resolves a single theme value string against rawValues, returning a raw
-// fg:bg:flags style string. Exported for callers that resolve individual values.
+// fg:bg:flags style string. visiting is the styles being resolved, which raw can't refer
+// back to; pass an empty map to start.
 func ResolveValue(raw string, rawValues map[string]string, visiting map[string]bool,
 	semPre, semSuf, dirPre, dirSuf string) (string, error) {
 	return resolveThemeValue(raw, rawValues, visiting, semPre, semSuf, dirPre, dirSuf)
@@ -443,7 +424,7 @@ func ResolveColors(tf ThemeFile) (map[string]string, error) {
 
 	resolved := make(map[string]string, len(colors))
 	for key, raw := range colors {
-		visiting := make(map[string]bool)
+		visiting := map[string]bool{key: true}
 		styleValue, err := resolveThemeValue(raw, colors, visiting, semPre, semSuf, dirPre, dirSuf)
 		if err != nil {
 			return nil, fmt.Errorf("theme key %q: %w", key, err)
@@ -463,9 +444,10 @@ func Parse(data []byte) (ThemeFile, error) {
 }
 
 // RegisterInto parses TOML theme data, resolves its styles, and registers them into the
-// semstyle theme map under the given prefix. Returns the theme's opaque [defaults] table for
-// the caller to interpret. When prefix is empty (the main theme) it re-applies base tags and
-// rebuilds the color map.
+// semstyle theme map under the given prefix (none for the main theme). Returns the theme's
+// opaque [defaults] table for the caller to interpret. Styles registered earlier that this
+// theme doesn't define stay: call semstyle.ClearThemeMap, or semstyle.UnregisterPrefix,
+// first when replacing a theme.
 func RegisterInto(data []byte, prefix string) (map[string]any, error) {
 	tf, err := Parse(data)
 	if err != nil {
@@ -475,11 +457,8 @@ func RegisterInto(data []byte, prefix string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	for key, styleValue := range resolved {
-		semstyle.RegisterThemeTagRaw(PrefixTag(prefix, key), styleValue)
-	}
-	if prefix == "" {
-		semstyle.BuildColorMap()
+	for _, key := range slices.Sorted(maps.Keys(resolved)) {
+		semstyle.RegisterThemeTagRaw(PrefixTag(prefix, key), resolved[key])
 	}
 	return tf.Defaults, nil
 }

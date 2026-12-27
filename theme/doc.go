@@ -1,9 +1,9 @@
 // Package semtheme is the optional theming layer for semstyle. It parses TOML
-// theme files into resolved semantic style maps and registers them into a
-// [semstyle.Styler].
+// theme files into resolved semantic style maps and registers them into the
+// default styler. It knows nothing about app config, file paths, or logging:
+// the host application finds theme data and hands it over.
 //
-// It has no lipgloss dependency. For lipgloss style conversion use the
-// companion [semlg] package (semstyle/lg).
+// For lipgloss style conversion use the companion semstyle/lg package.
 //
 // # Theme file format
 //
@@ -15,7 +15,7 @@
 //   - [palette] — reusable color variables referenced as $name in style values.
 //   - [styles] — semantic name → style value. Values may use direct tags
 //     ({{[fg:bg:flags]}}), reference palette variables ($name), or reference
-//     other styles by name.
+//     other styles, or the styler's own tags, by name.
 //   - [defaults] — opaque app-defined table passed through without
 //     interpretation; the consuming application decodes it into its own
 //     settings (e.g. border styles, panel config).
@@ -42,4 +42,5 @@
 //	styles, _ := semtheme.ResolveColors(tf)
 //	s := semstyle.New()
 //	s.SetThemeMap(styles)
+//	out := s.ToANSI("{{|Title|}}Report{{[-]}}", "") // "" = the theme map
 package semtheme

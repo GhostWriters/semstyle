@@ -146,7 +146,7 @@ func FormatUserFilePath(baseDir, fullPath string) string {
 
 func formatUserPathSegments(baseDir, fullPath string, lastIsFile bool) string {
 	rel, err := filepath.Rel(baseDir, fullPath)
-	if err != nil || strings.HasPrefix(rel, "..") {
+	if err != nil || !filepath.IsLocal(rel) {
 		if lastIsFile {
 			return FormatFilePath(fullPath)
 		}

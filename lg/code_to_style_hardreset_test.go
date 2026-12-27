@@ -22,8 +22,8 @@ func TestCodeToStyleHardResetActivelyEmitsBytes(t *testing.T) {
 		if got == "text" {
 			t.Fatalf("CodeToStyle(%q) rendered with zero bytes -- prior terminal state would bleed through", "~")
 		}
-		if !strings.Contains(got, hardResetFull) {
-			t.Errorf("CodeToStyle(%q).Render = %q, want it to contain %q", "~", got, hardResetFull)
+		if !strings.Contains(got, CodeHardReset) {
+			t.Errorf("CodeToStyle(%q).Render = %q, want it to contain %q", "~", got, CodeHardReset)
 		}
 	})
 
@@ -32,21 +32,21 @@ func TestCodeToStyleHardResetActivelyEmitsBytes(t *testing.T) {
 		if got == "text" {
 			t.Fatalf("CodeToStyle(%q) rendered with zero bytes -- prior terminal state would bleed through", "~:~:")
 		}
-		if !strings.Contains(got, hardResetFG) || !strings.Contains(got, hardResetBG) {
-			t.Errorf("CodeToStyle(%q).Render = %q, want it to contain both %q and %q", "~:~:", got, hardResetFG, hardResetBG)
+		if !strings.Contains(got, CodeHardFGReset) || !strings.Contains(got, CodeHardBGReset) {
+			t.Errorf("CodeToStyle(%q).Render = %q, want it to contain both %q and %q", "~:~:", got, CodeHardFGReset, CodeHardBGReset)
 		}
 	})
 
 	t.Run("per-field, foreground only", func(t *testing.T) {
 		got := CodeToStyle("~:cyan:", blank, blank).Render("text")
-		if !strings.Contains(got, hardResetFG) {
-			t.Errorf("CodeToStyle(%q).Render = %q, want it to contain %q", "~:cyan:", got, hardResetFG)
+		if !strings.Contains(got, CodeHardFGReset) {
+			t.Errorf("CodeToStyle(%q).Render = %q, want it to contain %q", "~:cyan:", got, CodeHardFGReset)
 		}
 	})
 
 	t.Run("no hard reset, unaffected", func(t *testing.T) {
 		got := CodeToStyle("white:cyan:", blank, blank).Render("text")
-		if strings.Contains(got, hardResetFG) || strings.Contains(got, hardResetBG) {
+		if strings.Contains(got, CodeHardFGReset) || strings.Contains(got, CodeHardBGReset) {
 			t.Errorf("CodeToStyle(%q).Render = %q, unexpectedly contains a hard-reset sequence", "white:cyan:", got)
 		}
 	})
@@ -74,14 +74,13 @@ func TestHardResetSurvivesWidthWrap(t *testing.T) {
 	}
 }
 
-// TestHardResetPassesThroughMaintainBackgroundUntouched is the actual
-// scenario that broke before: Item's rendered text (built from an explicit
-// "~") gets folded into a line and reprocessed by MaintainBackground using
-// the surrounding dialog's own (unrelated, e.g. accent-colored) background
-// -- once directly, and again after being folded into a still-larger line,
-// simulating the outer per-line box-rendering pass every dialog goes
-// through. The hard reset must survive both passes without the dialog's
-// color ever getting appended after it.
+// TestHardResetPassesThroughMaintainBackgroundUntouched folds an item's
+// rendered text (built from an explicit "~") into a line and reprocesses it
+// with MaintainBackground using the surrounding dialog's own (unrelated, e.g.
+// accent-colored) background -- once directly, and again after being folded
+// into a still-larger line, as a dialog's per-line box rendering does. The
+// hard reset must survive both passes without the dialog's color ever getting
+// appended after it.
 func TestHardResetPassesThroughMaintainBackgroundUntouched(t *testing.T) {
 	blank := lipgloss.NewStyle()
 	itemText := CodeToStyle("~:~:", blank, blank).Render("Configuration")
@@ -93,28 +92,27 @@ func TestHardResetPassesThroughMaintainBackgroundUntouched(t *testing.T) {
 	firstPass := MaintainBackground(itemText, dialog)
 	secondPass := MaintainBackground(firstPass+"   ", dialog)
 
-	if !strings.Contains(secondPass, hardResetFG) || !strings.Contains(secondPass, hardResetBG) {
+	if !strings.Contains(secondPass, CodeHardFGReset) || !strings.Contains(secondPass, CodeHardBGReset) {
 		t.Fatalf("hard-reset sequence did not survive two nested MaintainBackground passes: %q", secondPass)
 	}
-	if idx := strings.Index(secondPass, hardResetFG); idx != -1 {
-		after := secondPass[idx+len(hardResetFG):]
+	if idx := strings.Index(secondPass, CodeHardFGReset); idx != -1 {
+		after := secondPass[idx+len(CodeHardFGReset):]
 		if strings.HasPrefix(after, dialogCode) {
 			t.Errorf("dialog's own color was appended right after the fg hard reset: %q", secondPass)
 		}
 	}
-	if idx := strings.Index(secondPass, hardResetBG); idx != -1 {
-		after := secondPass[idx+len(hardResetBG):]
+	if idx := strings.Index(secondPass, CodeHardBGReset); idx != -1 {
+		after := secondPass[idx+len(CodeHardBGReset):]
 		if strings.HasPrefix(after, dialogCode) {
 			t.Errorf("dialog's own color was appended right after the bg hard reset: %q", secondPass)
 		}
 	}
 }
 
-// TestMaintainBackgroundStillMaintainsRoutineResets is the control case:
-// verifies the hard-reset change didn't break MaintainBackground's actual,
-// original purpose -- a routine "-" (soft reset, a bare single-parameter
-// escape, not the combined hard-reset form) inside otherwise-plain text
-// must still pick the ambient style's own colors back up.
+// TestMaintainBackgroundStillMaintainsRoutineResets is the control case: a
+// routine "-" (soft reset, a bare single-parameter escape, not the combined
+// hard-reset form) inside otherwise-plain text must pick the ambient style's
+// own colors back up.
 func TestMaintainBackgroundStillMaintainsRoutineResets(t *testing.T) {
 	ambient := lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Background(lipgloss.Color("4"))
 	ambientCode := ambient.Render("_")

@@ -1,6 +1,11 @@
 package semstyle
 
-import "testing"
+import (
+	"image/color"
+	"testing"
+
+	"charm.land/lipgloss/v2"
+)
 
 func TestColorFamily(t *testing.T) {
 	tests := []struct {
@@ -51,6 +56,25 @@ func TestBasicColor(t *testing.T) {
 		basic, ok := BasicColor(tt.in)
 		if basic != tt.basic || ok != tt.ok {
 			t.Errorf("BasicColor(%q) = %q, %v; want %q, %v", tt.in, basic, ok, tt.basic, tt.ok)
+		}
+	}
+}
+
+func TestToColorStr(t *testing.T) {
+	tests := []struct {
+		in   color.Color
+		want string
+	}{
+		{lipgloss.Color("0"), "#000000"},
+		{lipgloss.Color("1"), "#800000"},
+		{lipgloss.Color("2"), "#008000"},
+		{lipgloss.Color("7"), "#c0c0c0"},
+		{lipgloss.Color("#010203"), "#010203"},
+		{nil, ""},
+	}
+	for _, tt := range tests {
+		if got := ToColorStr(tt.in); got != tt.want {
+			t.Errorf("ToColorStr(%v) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }

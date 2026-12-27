@@ -4,165 +4,32 @@ import (
 	"strings"
 )
 
-// Per-Styler map state lives on the Styler struct (see styler.go). The maps are created in
-// New(); ensureMaps is a defensive guard for zero-value access.
-
-// ensureMaps ensures color maps are built if they were missed by init.
-// Takes st.mu itself -- callers must NOT already hold it.
-func (st *Styler) ensureMaps() {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if len(st.ansiMap) == 0 {
-		st.buildColorMapLocked()
+// rawValue returns a tagged value without its delimiters, or unchanged when it's several
+// tags (e.g. "{{[-]}}{{[gray::D]}}"), which only work delimited. See tagged for the way
+// back.
+func (st *Styler) rawValue(taggedValue string) string {
+	if stripped := st.StripDelimiters(taggedValue); !st.hasTag(stripped) {
+		return stripped
 	}
+	return taggedValue
 }
 
-// BuildColorMap initializes the ANSI code and attribute name mappings.
-// Default semantic tag registrations are handled separately by RegisterBaseTags.
-// Takes st.mu itself -- callers must NOT already hold it.
-func (st *Styler) BuildColorMap() {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.buildColorMapLocked()
-}
-
-// buildColorMapLocked is BuildColorMap's body. Callers must already hold
-// st.mu (write lock); this method takes no lock itself.
-func (st *Styler) buildColorMapLocked() {
-	if st.ansiMap == nil {
-		st.ansiMap = make(map[string]string)
+// tagged returns a registered raw value as tags: a style code in direct delimiters, or
+// a value that already is tags as it is.
+func (st *Styler) tagged(rawValue string) string {
+	if st.hasTag(rawValue) {
+		return rawValue
 	}
-	if st.consoleMap == nil {
-		st.consoleMap = make(map[string]string)
-	}
-	if st.themeMap == nil {
-		st.themeMap = make(map[string]string)
-	}
-	if st.attributeMap == nil {
-		st.attributeMap = make(map[string]string)
-	}
-
-	// Standard ANSI mappings
-	st.ansiMap["-"] = CodeReset
-	st.ansiMap["reset"] = CodeReset
-	st.ansiMap["B"] = CodeBold
-	st.ansiMap["b"] = CodeBoldOff
-	st.ansiMap["D"] = CodeDim
-	st.ansiMap["d"] = CodeDimOff
-	st.ansiMap["U"] = CodeUnderline
-	st.ansiMap["u"] = CodeUnderlineOff
-	st.ansiMap["L"] = CodeBlink
-	st.ansiMap["l"] = CodeBlinkOff
-	st.ansiMap["R"] = CodeReverse
-	st.ansiMap["r"] = CodeReverseOff
-	st.ansiMap["I"] = CodeItalic
-	st.ansiMap["i"] = CodeItalicOff
-	st.ansiMap["S"] = CodeStrikethrough
-	st.ansiMap["s"] = CodeStrikethroughOff
-
-	// Attribute mappings — reset only; per-attribute on/off is handled by ansiMap in the flags field
-	st.attributeMap["reset"] = CodeReset
-	st.attributeMap["-"] = CodeReset
-
-	// Colors...
-	st.ansiMap["black"] = CodeBlack
-	st.ansiMap["red"] = CodeRed
-	st.ansiMap["green"] = CodeGreen
-	st.ansiMap["yellow"] = CodeYellow
-	st.ansiMap["blue"] = CodeBlue
-	st.ansiMap["magenta"] = CodeMagenta
-	st.ansiMap["cyan"] = CodeCyan
-	st.ansiMap["white"] = CodeWhite
-	st.ansiMap["bright-black"] = CodeBrightBlack
-	st.ansiMap["bright-red"] = CodeBrightRed
-	st.ansiMap["bright-green"] = CodeBrightGreen
-	st.ansiMap["bright-yellow"] = CodeBrightYellow
-	st.ansiMap["bright-blue"] = CodeBrightBlue
-	st.ansiMap["bright-magenta"] = CodeBrightMagenta
-	st.ansiMap["bright-cyan"] = CodeBrightCyan
-	st.ansiMap["bright-white"] = CodeBrightWhite
-
-	// base16/base24 slot name aliases for the 16 colors above (see
-	// ansiColorIndex's matching comment for which base0X maps to which
-	// color); their background codes are registered below.
-	st.ansiMap["base00"] = CodeBlack
-	st.ansiMap["base08"] = CodeRed
-	st.ansiMap["base0b"] = CodeGreen
-	st.ansiMap["base0a"] = CodeYellow
-	st.ansiMap["base0d"] = CodeBlue
-	st.ansiMap["base0e"] = CodeMagenta
-	st.ansiMap["base0c"] = CodeCyan
-	st.ansiMap["base05"] = CodeWhite
-	st.ansiMap["base03"] = CodeBrightBlack
-	st.ansiMap["base12"] = CodeBrightRed
-	st.ansiMap["base14"] = CodeBrightGreen
-	st.ansiMap["base13"] = CodeBrightYellow
-	st.ansiMap["base16"] = CodeBrightBlue
-	st.ansiMap["base17"] = CodeBrightMagenta
-	st.ansiMap["base15"] = CodeBrightCyan
-	st.ansiMap["base07"] = CodeBrightWhite
-
-	st.ansiMap["blackbg"] = CodeBlackBg
-	st.ansiMap["redbg"] = CodeRedBg
-	st.ansiMap["greenbg"] = CodeGreenBg
-	st.ansiMap["yellowbg"] = CodeYellowBg
-	st.ansiMap["bluebg"] = CodeBlueBg
-	st.ansiMap["magentabg"] = CodeMagentaBg
-	st.ansiMap["cyanbg"] = CodeCyanBg
-	st.ansiMap["whitebg"] = CodeWhiteBg
-	st.ansiMap["bright-blackbg"] = CodeBrightBlackBg
-	st.ansiMap["bright-redbg"] = CodeBrightRedBg
-	st.ansiMap["bright-greenbg"] = CodeBrightGreenBg
-	st.ansiMap["bright-yellowbg"] = CodeBrightYellowBg
-	st.ansiMap["bright-bluebg"] = CodeBrightBlueBg
-	st.ansiMap["bright-magentabg"] = CodeBrightMagentaBg
-	st.ansiMap["bright-cyanbg"] = CodeBrightCyanBg
-	st.ansiMap["bright-whitebg"] = CodeBrightWhiteBg
-
-	// Background codes for the slot name aliases above, looked up as the
-	// slot name plus "bg" like the color names.
-	st.ansiMap["base00bg"] = CodeBlackBg
-	st.ansiMap["base08bg"] = CodeRedBg
-	st.ansiMap["base0bbg"] = CodeGreenBg
-	st.ansiMap["base0abg"] = CodeYellowBg
-	st.ansiMap["base0dbg"] = CodeBlueBg
-	st.ansiMap["base0ebg"] = CodeMagentaBg
-	st.ansiMap["base0cbg"] = CodeCyanBg
-	st.ansiMap["base05bg"] = CodeWhiteBg
-	st.ansiMap["base03bg"] = CodeBrightBlackBg
-	st.ansiMap["base12bg"] = CodeBrightRedBg
-	st.ansiMap["base14bg"] = CodeBrightGreenBg
-	st.ansiMap["base13bg"] = CodeBrightYellowBg
-	st.ansiMap["base16bg"] = CodeBrightBlueBg
-	st.ansiMap["base17bg"] = CodeBrightMagentaBg
-	st.ansiMap["base15bg"] = CodeBrightCyanBg
-	st.ansiMap["base07bg"] = CodeBrightWhiteBg
-
-	// The slots with no ANSI assignment, as their stand-in (see
-	// slotANSIFallback).
-	for slot, name := range slotANSIFallback {
-		st.ansiMap[slot] = st.ansiMap[name]
-		st.ansiMap[slot+"bg"] = st.ansiMap[name+"bg"]
-	}
-
+	return st.WrapDirect(rawValue)
 }
 
 // RegisterConsoleTag registers a semantic tag with its standardized tag value in the console map.
 func (st *Styler) RegisterConsoleTag(name, taggedValue string) {
-	stripped := st.StripDelimiters(taggedValue)
-	// If stripping produced a value that still contains delimiters the input was
-	// multi-part (e.g. "{{[-]}}{{[gray::D]}}"); store the original tagged form so
-	// ExpandTagsWithMap can return it intact rather than re-wrapping as one tag.
-	if strings.Contains(stripped, st.dirPre) || strings.Contains(stripped, st.semPre) {
-		st.RegisterConsoleTagRaw(name, taggedValue)
-	} else {
-		st.RegisterConsoleTagRaw(name, stripped)
-	}
+	st.RegisterConsoleTagRaw(name, st.rawValue(taggedValue))
 }
 
 // RegisterConsoleTagRaw registers a semantic tag with a raw style code in the console map.
 func (st *Styler) RegisterConsoleTagRaw(name, rawValue string) {
-	st.ensureMaps()
 	st.mu.Lock()
 	st.consoleMap[strings.ToLower(name)] = rawValue
 	st.mu.Unlock()
@@ -170,25 +37,19 @@ func (st *Styler) RegisterConsoleTagRaw(name, rawValue string) {
 
 // RegisterThemeTag registers a semantic tag with its standardized tag value in the theme map.
 func (st *Styler) RegisterThemeTag(name, taggedValue string) {
-	stripped := st.StripDelimiters(taggedValue)
-	if strings.Contains(stripped, st.dirPre) || strings.Contains(stripped, st.semPre) {
-		st.RegisterThemeTagRaw(name, taggedValue)
-	} else {
-		st.RegisterThemeTagRaw(name, stripped)
-	}
+	st.RegisterThemeTagRaw(name, st.rawValue(taggedValue))
 }
 
 // RegisterThemeTagRaw registers a semantic tag with a raw style code in the theme map.
 func (st *Styler) RegisterThemeTagRaw(name, rawValue string) {
-	st.ensureMaps()
 	st.mu.Lock()
 	st.themeMap[strings.ToLower(name)] = rawValue
 	st.mu.Unlock()
 }
 
-// maxFallbackDepth caps RegisterFallback chain-following so a mistaken or
-// accidental cycle (A falls back to B falls back to A) can't hang resolution
-// -- it just gives up and resolves to unset past this many hops.
+// maxFallbackDepth caps how many hops a plain RegisterFallback chain is
+// followed; past it, the tag resolves to unset. Cycles (A falls back to B
+// falls back to A) end sooner, at the first name seen twice.
 const maxFallbackDepth = 8
 
 // themeOnlyLookup resolves name against styleMap (nil means themeMap),
@@ -247,8 +108,7 @@ func (st *Styler) consoleOnlyLookup(name string) (string, bool) {
 
 // AutoConsoleFallback reports whether this Styler automatically checks the
 // console map when a theme-mode lookup doesn't find name in the theme map.
-// True by default (the library's original behavior). See
-// SetAutoConsoleFallback.
+// True by default. See SetAutoConsoleFallback.
 func (st *Styler) AutoConsoleFallback() bool {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
@@ -258,8 +118,8 @@ func (st *Styler) AutoConsoleFallback() bool {
 // SetAutoConsoleFallback enables or disables automatic console-map fallback
 // for theme-mode lookups (GetRawTagCode, GetColorDefinition, and inline
 // "{{|name|}}" text expansion when using a prefix/theme map). Enabled by
-// default, matching the library's original behavior: an undefined
-// theme-mode tag silently resolves to whatever base/console default
+// default: an undefined theme-mode tag silently resolves to whatever
+// base/console default
 // happens to share its name -- which can surprise a theme author who
 // simply forgot to define that tag, since the color that appears may have
 // nothing to do with their theme. Disabling this makes an undefined theme
@@ -341,6 +201,14 @@ type fallbackRule struct {
 	followChains bool
 }
 
+// isPlainChain reports whether the rule is a single tag name that chains on, so a lookup
+// can go straight to that name. A candidate with a modifier isn't: the modifier goes onto
+// that candidate's fully resolved value.
+func (r fallbackRule) isPlainChain() bool {
+	return r.followChains && len(r.candidates) == 1 &&
+		!r.candidates[0].literal && !r.candidates[0].consoleOnly && r.candidates[0].modifier == ""
+}
+
 // lookupRaw resolves name via themeOnlyLookup, then -- if still unresolved
 // -- consults name's registered fallback rule (RegisterFallback) if any,
 // checked BEFORE the automatic console-map tier: an explicit rule for name
@@ -349,20 +217,23 @@ type fallbackRule struct {
 // priority. Only once name has neither a theme value nor a registered rule
 // does resolution fall through to the automatic console tier (unless
 // disabled via SetAutoConsoleFallback) as the true last resort. A single
-// non-literal candidate with followChains=true is walked in this same loop
-// (so cycle detection covers the whole chain, e.g. A -> B -> C); anything
-// else (a literal candidate, multiple candidates, or followChains=false)
-// is resolved per-candidate instead (see the loop body for why). isolated
-// stops a prefixed lookup from falling through to the bare (unprefixed)
-// theme at any step (see SetActiveThemePrefix). Callers must already hold
-// st.mu (read or write); this method takes no lock itself.
+// non-literal candidate with followChains=true is walked in the same loop;
+// anything else (a literal candidate, multiple candidates, or
+// followChains=false) is resolved per-candidate instead (see the loop body
+// for why). isolated stops a prefixed lookup from falling through to the
+// bare (unprefixed) theme at any step (see SetActiveThemePrefix). Callers
+// must already hold st.mu (read or write); this method takes no lock itself.
 func (st *Styler) lookupRaw(styleMap map[string]string, prefix, name string, isolated bool) (string, bool) {
-	seen := make(map[string]bool, maxFallbackDepth)
+	return st.lookupRawVia(styleMap, prefix, name, isolated, nil)
+}
+
+// lookupRawVia is lookupRaw's body. seen holds the names whose rules led to
+// this one, across every candidate tried, so no cycle can recurse forever.
+func (st *Styler) lookupRawVia(styleMap map[string]string, prefix, name string, isolated bool, seen map[string]bool) (string, bool) {
 	for range maxFallbackDepth {
 		if seen[name] {
-			return "", false // cycle guard
+			return "", false
 		}
-		seen[name] = true
 
 		// An exact match in name's OWN namespace always wins outright --
 		// prefix+name when prefix is a separate namespace (e.g. a theme
@@ -400,17 +271,12 @@ func (st *Styler) lookupRaw(styleMap map[string]string, prefix, name string, iso
 			}
 			return "", false
 		}
+		if seen == nil {
+			seen = make(map[string]bool, maxFallbackDepth)
+		}
+		seen[name] = true
 
-		if len(rule.candidates) == 1 && rule.followChains &&
-			!rule.candidates[0].literal && !rule.candidates[0].consoleOnly &&
-			rule.candidates[0].modifier == "" {
-			// The common single-fallback-that-chains case: continue this
-			// same loop (not a recursive call) so seen/maxFallbackDepth
-			// cover the whole chain in one place, exactly as a multi-hop
-			// A -> B -> C chain needs. Excludes a candidate with a
-			// modifier since that needs the base fully resolved first
-			// (below) before the modifier can be merged onto it -- "continue"
-			// would apply the modifier to the wrong (intermediate) step.
+		if rule.isPlainChain() {
 			name = rule.candidates[0].value
 			continue
 		}
@@ -418,20 +284,18 @@ func (st *Styler) lookupRaw(styleMap map[string]string, prefix, name string, iso
 			if candidate.literal {
 				return candidate.value, true
 			}
-			if candidate.consoleOnly {
-				if raw, ok := st.consoleOnlyLookup(candidate.value); ok {
-					return mergeRawCode(raw, candidate.modifier), true
-				}
-				continue
+			var raw string
+			var ok bool
+			switch {
+			case candidate.consoleOnly:
+				raw, ok = st.consoleOnlyLookup(candidate.value)
+			case rule.followChains:
+				raw, ok = st.lookupRawVia(styleMap, prefix, candidate.value, isolated, seen)
+			default:
+				raw, ok = st.directLookup(styleMap, prefix, candidate.value, isolated)
 			}
-			if rule.followChains {
-				if raw, ok := st.lookupRaw(styleMap, prefix, candidate.value, isolated); ok {
-					return mergeRawCode(raw, candidate.modifier), true
-				}
-				continue
-			}
-			if raw, ok := st.directLookup(styleMap, prefix, candidate.value, isolated); ok {
-				return mergeRawCode(raw, candidate.modifier), true
+			if ok {
+				return st.mergeRawCode(raw, candidate.modifier), true
 			}
 		}
 		return "", false
@@ -450,8 +314,9 @@ func (st *Styler) lookupRaw(styleMap map[string]string, prefix, name string, iso
 // definition for the given candidate name, or ("", false) otherwise -- it is
 // not expected to itself chase fallback rules; ResolveFallbackViaLookup
 // handles that by recursing when a candidate has no lookup hit and the rule
-// (or the candidate's own rule) says to follow chains. Returns ("", false)
-// if name has no registered rule or nothing resolves.
+// (or the candidate's own rule) says to follow chains. It may call this
+// package's functions. Returns ("", false) if name has no registered rule or
+// nothing resolves.
 func ResolveFallbackViaLookup(name string, lookup func(string) (string, bool)) (string, bool) {
 	return Default.ResolveFallbackViaLookup(name, lookup)
 }
@@ -459,56 +324,50 @@ func ResolveFallbackViaLookup(name string, lookup func(string) (string, bool)) (
 // ResolveFallbackViaLookup is the Styler method behind the package-level
 // ResolveFallbackViaLookup func. See its doc comment for behavior.
 func (st *Styler) ResolveFallbackViaLookup(name string, lookup func(string) (string, bool)) (string, bool) {
-	st.mu.RLock()
-	defer st.mu.RUnlock()
 	return st.resolveFallbackViaLookup(strings.ToLower(name), lookup, make(map[string]bool, maxFallbackDepth))
 }
 
+// resolveFallbackViaLookup is ResolveFallbackViaLookup's body; seen is the names already
+// tried, the cycle guard. st.mu is never held across lookup, which may call back into st.
 func (st *Styler) resolveFallbackViaLookup(name string, lookup func(string) (string, bool), seen map[string]bool) (string, bool) {
 	if seen[name] {
-		return "", false // cycle guard
+		return "", false
 	}
 	seen[name] = true
 
-	rule, hasRule := st.fallbackMap[name]
-	if !hasRule {
-		return "", false
-	}
+	st.mu.RLock()
+	rule := st.fallbackMap[name]
+	st.mu.RUnlock()
 
-	if len(rule.candidates) == 1 && rule.followChains &&
-		!rule.candidates[0].literal && !rule.candidates[0].consoleOnly &&
-		rule.candidates[0].modifier == "" {
-		cand := rule.candidates[0].value
-		if raw, ok := lookup(cand); ok {
-			return raw, true
-		}
-		return st.resolveFallbackViaLookup(cand, lookup, seen)
-	}
 	for _, candidate := range rule.candidates {
 		if candidate.literal {
 			return candidate.value, true
 		}
+		var raw string
+		var ok bool
 		if candidate.consoleOnly {
-			if raw, ok := st.consoleOnlyLookup(candidate.value); ok {
-				return mergeRawCode(raw, candidate.modifier), true
+			st.mu.RLock()
+			raw, ok = st.consoleOnlyLookup(candidate.value)
+			st.mu.RUnlock()
+		} else {
+			raw, ok = lookup(candidate.value)
+			if !ok && rule.followChains {
+				raw, ok = st.resolveFallbackViaLookup(candidate.value, lookup, seen)
 			}
-			continue
 		}
-		if raw, ok := lookup(candidate.value); ok {
-			return mergeRawCode(raw, candidate.modifier), true
-		}
-		if rule.followChains {
-			if raw, ok := st.resolveFallbackViaLookup(candidate.value, lookup, seen); ok {
-				return mergeRawCode(raw, candidate.modifier), true
-			}
+		if ok {
+			return st.mergeRawCode(raw, candidate.modifier), true
 		}
 	}
 	return "", false
 }
 
 // RegisterFallback declares one or more fallback candidates for name: when
-// name isn't registered in the theme or console map, tag resolution tries
-// each candidate in order and uses the first that resolves. Applies
+// name has no value of its own in the map a lookup is for (the theme map, or
+// the console map for a console-only one), tag resolution tries each
+// candidate in order and uses the first that resolves. A rule stands in for
+// the automatic console tier (see SetAutoConsoleFallback): with one, a theme
+// lookup no longer picks up a console tag that shares name. Applies
 // everywhere a tag name is resolved -- GetRawTagCode, GetColorDefinition,
 // and inline "{{|name|}}" text expansion -- not just one call site, so a
 // caller need not re-derive the fallback at each place it references the
@@ -517,9 +376,9 @@ func (st *Styler) resolveFallbackViaLookup(name string, lookup func(string) (str
 // Each candidate is normally a tag name (with or without this Styler's
 // semantic delimiters, e.g. "Title" or "{{|Title|}}" are equivalent). A
 // candidate written with direct-tag delimiters instead (e.g.
-// "{{[white:black:B]}}") is a literal: used as a final raw style code with
-// no lookup or further chaining, for a caller that wants an inline default
-// rather than another named tag. A candidate produced by ConsoleTag(name)
+// "{{[white:black:B]}}") is a literal: used as it is with no lookup or
+// further chaining, for a caller that wants an inline default rather than
+// another named tag. A candidate produced by ConsoleTag(name)
 // is looked up in the console map only, regardless of
 // SetAutoConsoleFallback -- for a caller that has disabled the automatic
 // console tier but still wants specific tags to fall back to it
@@ -547,7 +406,6 @@ func (st *Styler) resolveFallbackViaLookup(name string, lookup func(string) (str
 //
 // Registering again for the same name replaces its previous rule entirely.
 func (st *Styler) RegisterFallback(name string, followChains bool, candidates ...string) {
-	st.ensureMaps()
 	st.mu.Lock()
 	if st.fallbackMap == nil {
 		st.fallbackMap = make(map[string]fallbackRule)
@@ -581,9 +439,7 @@ func ConsoleTag(name string) string {
 // a ConsoleTag(name) marker (checked first) marks the remainder
 // consoleOnly; direct-tag syntax (st.dirPre/dirSuf) becomes a literal raw
 // code; anything else (a bare name, or semantic-tag syntax st.semPre/
-// semSuf) becomes a lowercased tag name. Mirrors the direct-vs-semantic
-// detection RegisterThemeTag/RegisterConsoleTag already do for a
-// registered value.
+// semSuf) becomes a lowercased tag name.
 func (st *Styler) parseFallbackCandidate(c string) fallbackCandidate {
 	if rest, ok := strings.CutPrefix(c, consoleTagMarker); ok {
 		fc := st.parseFallbackCandidate(rest)
@@ -591,7 +447,7 @@ func (st *Styler) parseFallbackCandidate(c string) fallbackCandidate {
 		return fc
 	}
 	if strings.HasPrefix(c, st.dirPre) && strings.HasSuffix(c, st.dirSuf) {
-		return fallbackCandidate{literal: true, value: st.StripDelimiters(c)}
+		return fallbackCandidate{literal: true, value: st.rawValue(c)}
 	}
 	// A candidate explicitly wrapped in semantic delimiters may carry an
 	// fg:bg:flags modifier suffix after its first colon, exactly like an
@@ -618,9 +474,13 @@ func (st *Styler) parseFallbackCandidate(c string) fallbackCandidate {
 // semantics inline tag modifiers use (see parseFallbackCandidate): a
 // non-empty fg/bg field replaces the base's, and a flags field prefixed
 // with "-" resets the base's flags before applying what follows the dash.
-func mergeRawCode(base, modifier string) string {
+// A base that is tags itself takes the modifier as one more tag.
+func (st *Styler) mergeRawCode(base, modifier string) string {
 	if modifier == "" {
 		return base
+	}
+	if st.hasTag(base) {
+		return base + st.WrapDirect(modifier)
 	}
 	baseParts := strings.SplitN(base, ":", 3)
 	for len(baseParts) < 3 {
@@ -657,9 +517,9 @@ func (st *Styler) ClearFallbacks() {
 }
 
 // GetRawTagCode returns the raw style code (fg:bg:flags) for the given tag name from the theme map.
+// A tag registered as several tags returns those (e.g. "{{[-]}}{{[gray::D]}}").
 // Returns "" if the tag is not registered and has no resolvable fallback.
 func (st *Styler) GetRawTagCode(name string) string {
-	st.ensureMaps()
 	st.mu.RLock()
 	defer st.mu.RUnlock()
 	prefix, isolated := st.resolveScope("")
@@ -674,13 +534,9 @@ func (st *Styler) GetRawTagCode(name string) string {
 // see RegisterFallback) is itself resolved with the same prefix threaded
 // through each candidate. This is what lets a prefix-registered theme that
 // leaves an optional tag undefined (relying on its fallback, same as the
-// main active theme can) resolve within its own namespace instead of
-// silently returning "" (an unstyled/no-color result masquerading as a
-// missing definition; see ToTags/ExpandTagsWithMap, which already does this
-// for inline "{{|name|}}" text expansion -- this is the missing equivalent
-// for a single tag's raw style code).
+// main active theme can) resolve within its own namespace, as ToTags does
+// for inline "{{|name|}}" text.
 func (st *Styler) GetRawTagCodeWithPrefix(name, prefix string) string {
-	st.ensureMaps()
 	st.mu.RLock()
 	defer st.mu.RUnlock()
 	scope, isolated := st.resolveScope(strings.ToLower(prefix))
@@ -705,49 +561,39 @@ func (st *Styler) RegisterSemanticTagRaw(name, rawValue string) {
 // GetColorDefinition returns the formatted tag value (with brackets) for a semantic tag.
 // It searches the theme map first, then console map.
 func (st *Styler) GetColorDefinition(name string) string {
-	st.ensureMaps()
-	name = strings.TrimPrefix(name, "_")
-	name = strings.TrimSuffix(name, "_")
-	content := strings.ToLower(name)
-
 	st.mu.RLock()
 	prefix, isolated := st.resolveScope("")
-	raw, ok := st.lookupRaw(nil, prefix, content, isolated)
+	raw, _ := st.lookupRaw(nil, prefix, unwrappedName(name), isolated)
 	st.mu.RUnlock()
 
-	if !ok || raw == "" {
+	if raw == "" {
 		return ""
 	}
-	return st.WrapDirect(raw)
+	return st.tagged(raw)
+}
+
+// unwrappedName returns name lowercased, without the "_" legacy tag names are wrapped in
+// (see RegisterColor).
+func unwrappedName(name string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(name, "_"), "_"))
 }
 
 // GetConsoleColorDefinition is GetColorDefinition, but resolves strictly via
-// the console map -- for a caller resolving a nested reference found inside
-// an already console-scoped value, which must stay console-only rather than
-// falling back to GetColorDefinition's theme-first search (see ToConsoleStyle).
+// the console map.
 func (st *Styler) GetConsoleColorDefinition(name string) string {
-	st.ensureMaps()
-	name = strings.TrimPrefix(name, "_")
-	name = strings.TrimSuffix(name, "_")
-	content := strings.ToLower(name)
-
 	st.mu.RLock()
-	raw, ok := st.consoleOnlyLookup(content)
+	raw, _ := st.consoleOnlyLookup(unwrappedName(name))
 	st.mu.RUnlock()
 
-	if !ok || raw == "" {
+	if raw == "" {
 		return ""
 	}
-	return st.WrapDirect(raw)
+	return st.tagged(raw)
 }
 
 // UnregisterColor removes a semantic tag from both maps
 func (st *Styler) UnregisterColor(name string) {
-	st.ensureMaps()
-	name = strings.TrimPrefix(name, "_")
-	name = strings.TrimSuffix(name, "_")
-	content := strings.ToLower(name)
-
+	content := unwrappedName(name)
 	st.mu.Lock()
 	delete(st.consoleMap, content)
 	delete(st.themeMap, content)
@@ -763,7 +609,6 @@ func prefixSearchKey(prefix string) string {
 
 // UnregisterPrefix removes all semantic tags that start with the given prefix from both maps
 func (st *Styler) UnregisterPrefix(prefix string) {
-	st.ensureMaps()
 	searchPrefix := prefixSearchKey(prefix)
 	st.mu.Lock()
 	for key := range st.consoleMap {
@@ -780,7 +625,7 @@ func (st *Styler) UnregisterPrefix(prefix string) {
 }
 
 // ClearThemeMap removes all entries from the theme map. Fallback rules
-// (RegisterFallback, RegisterFallbackList) are left untouched -- unlike theme tag values, a
+// (RegisterFallback) are left untouched -- unlike theme tag values, a
 // fallback rule is typically a structural relationship in the caller's own
 // tag-naming scheme (e.g. "a Radio tag falls back to its Checkbox
 // equivalent") that holds regardless of which theme is loaded, so callers
@@ -811,7 +656,6 @@ func (st *Styler) ClearThemeMap() {
 // key/value pairs to register. Neither keep nor populate may call st's
 // methods: the lock is held while they run, so that deadlocks.
 func (st *Styler) ReplaceThemeTags(keep func(key string) bool, populate func(register func(name, rawValue string))) {
-	st.ensureMaps()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if keep == nil {
@@ -838,13 +682,18 @@ func (st *Styler) ReplaceThemeTagsWithPrefix(prefix string, populate func(regist
 	st.ReplaceThemeTags(func(key string) bool { return !strings.HasPrefix(key, searchPrefix) }, populate)
 }
 
-// ResetCustomColors clears all semantic tags and rebuilds from Colors struct
-func (st *Styler) ResetCustomColors() {
-	st.BuildColorMap()
-}
+// BuildColorMap does nothing.
+//
+// Deprecated: the color mappings are fixed; there is nothing to build.
+func (st *Styler) BuildColorMap() {}
+
+// ResetCustomColors does nothing: it leaves registered tags alone.
+//
+// Deprecated: use ClearThemeMap to drop a theme's tags.
+func (st *Styler) ResetCustomColors() {}
 
 // StripDelimiters removes any of this Styler's known delimiters from a style string to get
-// the raw content, falling back to the library-standard delimiters if customised.
+// the raw content, falling back to the library-standard delimiters if customized.
 func (st *Styler) StripDelimiters(text string) string {
 	if strings.HasPrefix(text, st.semPre) && strings.HasSuffix(text, st.semSuf) {
 		return text[len(st.semPre) : len(text)-len(st.semSuf)]
@@ -867,11 +716,13 @@ func (st *Styler) StripDelimiters(text string) string {
 }
 
 // --- package-level delegators to Default ---
+
 func StripDelimiters(text string) string { return Default.StripDelimiters(text) }
 
-func BuildColorMap() {
-	Default.BuildColorMap()
-}
+// BuildColorMap does nothing.
+//
+// Deprecated: see (*Styler).BuildColorMap.
+func BuildColorMap() {}
 
 func RegisterConsoleTag(name, taggedValue string) {
 	Default.RegisterConsoleTag(name, taggedValue)
@@ -957,6 +808,7 @@ func ReplaceThemeTagsWithPrefix(prefix string, populate func(register func(name,
 	Default.ReplaceThemeTagsWithPrefix(prefix, populate)
 }
 
-func ResetCustomColors() {
-	Default.ResetCustomColors()
-}
+// ResetCustomColors does nothing.
+//
+// Deprecated: see (*Styler).ResetCustomColors.
+func ResetCustomColors() {}

@@ -23,8 +23,8 @@
 //
 // Each [Styler] keeps two semantic maps: a console map (base/built-in tags)
 // and a theme map (overrides loaded from a theme file). [ToANSI] without a
-// prefix resolves against the console map; with a prefix it resolves
-// theme-first with console fallback.
+// prefix resolves against the console map; with a prefix ("" for the main
+// theme) it resolves theme-first with console fallback.
 //
 // [Styler.RegisterFallback] declares one or more fallback candidates for an
 // unregistered tag instead of it resolving to nothing. It applies
@@ -70,7 +70,7 @@
 //
 //	s := semstyle.New()
 //	s.RegisterThemeTag("Title", "{{[magenta::B]}}")
-//	out := s.ToANSI("{{|Title|}}Report{{[-]}}")
+//	out := s.ToANSI("{{|Title|}}Report{{[-]}}", "") // "" = the theme map
 //
 // # Hyperlinks
 //
@@ -93,8 +93,8 @@
 //
 // # Render policy
 //
-// By default [ToANSI] always emits ANSI. Set a policy to suppress color
-// conditionally (e.g. when output is redirected):
+// By default [ToANSI] always emits ANSI, in full color. Set a policy to
+// suppress color conditionally (e.g. when output is redirected):
 //
 //	semstyle.SetRenderPolicy(func() bool { return isTerminal() })
 //
@@ -121,4 +121,5 @@
 //
 //	data, _ := os.ReadFile("midnight.theme")
 //	defaults, _ := semtheme.RegisterInto(data, "")
+//	semstyle.ToANSI("{{|Title|}}Report{{[-]}}", "")
 package semstyle

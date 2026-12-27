@@ -4,9 +4,9 @@ The optional **theming layer** for [`semstyle`](..) (this is the `semstyle/theme
 subpackage). It parses theme files (TOML) into resolved semantic style maps and registers
 them into a `semstyle` styler.
 
-`semtheme` depends only on `semstyle` (plus a TOML parser) — no lipgloss dependency. It
-knows nothing about application config, file paths, or logging — the host application
-discovers theme bytes (from disk, an embed, a URL, …) and hands them here.
+`semtheme` depends only on `semstyle` and a TOML parser. It knows nothing about application
+config, file paths, or logging — the host application discovers theme bytes (from disk, an
+embed, a URL, …) and hands them here.
 
 For **lipgloss style conversion** (`ToStyle`, `CodeToStyle`, `CodeToFlags`,
 `MaintainBackground`) use the [`semstyle/lg`](../lg/README.md) package instead.
@@ -37,7 +37,7 @@ Notice  = "{{|Title|}}"            # semantic reference to another style
 - **`[palette]`** entries are substituted (`$name`) into style values; palette entries may
   reference each other.
 - **`[styles]`** values may use direct tags (`{{[fg:bg:flags]}}`), reference other styles in
-  the file by name, or reference global semantic tags from the styler.
+  the file by name (in any case), or reference global semantic tags from the styler.
 - Circular references are detected and reported as errors.
 
 ## Usage
@@ -53,6 +53,10 @@ tf, _      := semtheme.Parse(data)                // -> ThemeFile
 styles, _  := semtheme.ResolveColors(tf)          // -> map[name]rawStyle
 ```
 
+`RegisterInto` adds to what's registered: a style an earlier theme defined and this one
+doesn't stays. When replacing a theme, call `semstyle.ClearThemeMap()` first, or
+`semstyle.UnregisterPrefix(prefix)` for a prefixed one.
+
 To register into a specific styler instance, resolve and apply the map:
 
 ```go
@@ -60,6 +64,7 @@ tf, _     := semtheme.Parse(data)
 styles, _ := semtheme.ResolveColors(tf)
 s := semstyle.New()
 s.SetThemeMap(styles)
+out := s.ToANSI("{{|Title|}}Report{{[-]}}", "")   // "" = resolve against the theme map
 ```
 
 ## API
@@ -94,4 +99,3 @@ consuming application decodes it into its own settings (e.g. with `mapstructure`
 
 A non-empty `prefix` namespaces a theme's tags (`prefix_tagname`), so multiple themes can be
 registered into one styler without collisions — useful for previews or per-surface themes.
-Registry lookups are case-insensitive.

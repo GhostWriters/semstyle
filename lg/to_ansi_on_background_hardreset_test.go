@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/GhostWriters/semstyle"
 	"charm.land/lipgloss/v2"
+	"github.com/GhostWriters/semstyle"
 )
 
 func TestToANSIOnBackgroundHardResetWithStyledContent(t *testing.T) {

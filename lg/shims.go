@@ -1,7 +1,9 @@
 package semlg
 
 // shims.go re-exports the semstyle public API so callers only need to import
-// semstyle/lg rather than both semstyle and semstyle/lg.
+// semstyle/lg rather than both semstyle and semstyle/lg. The hook variables
+// (RenderPolicy, HyperlinkModeFunc, HyperlinkEligibleFunc) are the exception:
+// a copy of a variable here would do nothing, so set those on semstyle itself.
 
 import (
 	"context"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/GhostWriters/semstyle"
 	"github.com/charmbracelet/colorprofile"
+	tcellColor "github.com/gdamore/tcell/v3/color"
 )
 
 // -- Types --
@@ -84,6 +87,15 @@ const (
 	CodeMagentaBg = semstyle.CodeMagentaBg
 	CodeCyanBg    = semstyle.CodeCyanBg
 	CodeWhiteBg   = semstyle.CodeWhiteBg
+
+	CodeBrightBlackBg   = semstyle.CodeBrightBlackBg
+	CodeBrightRedBg     = semstyle.CodeBrightRedBg
+	CodeBrightGreenBg   = semstyle.CodeBrightGreenBg
+	CodeBrightYellowBg  = semstyle.CodeBrightYellowBg
+	CodeBrightBlueBg    = semstyle.CodeBrightBlueBg
+	CodeBrightMagentaBg = semstyle.CodeBrightMagentaBg
+	CodeBrightCyanBg    = semstyle.CodeBrightCyanBg
+	CodeBrightWhiteBg   = semstyle.CodeBrightWhiteBg
 )
 
 // -- Delimiter vars -- kept in sync with semstyle via SetDelimiters below.
@@ -103,9 +115,9 @@ func init() {
 	DirectSuffix = semstyle.DirectSuffix
 }
 
-// -- Render policy -- this is a function var; assign semstyle.RenderPolicy directly.
+// -- Render policy --
 
-func SetRenderPolicy(fn func() bool) { semstyle.Default.SetRenderPolicy(fn) }
+func SetRenderPolicy(fn func() bool) { semstyle.SetRenderPolicy(fn) }
 
 // -- Core rendering --
 
@@ -186,17 +198,32 @@ func AutoConsoleFallback() bool             { return semstyle.AutoConsoleFallbac
 func SetAutoConsoleFallback(enabled bool)   { semstyle.SetAutoConsoleFallback(enabled) }
 func ConsoleTag(name string) string         { return semstyle.ConsoleTag(name) }
 func GetColorDefinition(name string) string { return semstyle.GetColorDefinition(name) }
-func UnregisterColor(name string)           { semstyle.UnregisterColor(name) }
-func UnregisterPrefix(prefix string)        { semstyle.UnregisterPrefix(prefix) }
-func ClearThemeMap()                        { semstyle.ClearThemeMap() }
+func GetConsoleColorDefinition(name string) string {
+	return semstyle.GetConsoleColorDefinition(name)
+}
+func ResolveFallbackViaLookup(name string, lookup func(string) (string, bool)) (string, bool) {
+	return semstyle.ResolveFallbackViaLookup(name, lookup)
+}
+func UnregisterColor(name string)     { semstyle.UnregisterColor(name) }
+func UnregisterPrefix(prefix string)  { semstyle.UnregisterPrefix(prefix) }
+func SetThemeMap(m map[string]string) { semstyle.SetThemeMap(m) }
+func ClearThemeMap()                  { semstyle.ClearThemeMap() }
 func ReplaceThemeTags(keep func(key string) bool, populate func(register func(name, rawValue string))) {
 	semstyle.ReplaceThemeTags(keep, populate)
 }
 func ReplaceThemeTagsWithPrefix(prefix string, populate func(register func(name, rawValue string))) {
 	semstyle.ReplaceThemeTagsWithPrefix(prefix, populate)
 }
-func ResetCustomColors() { semstyle.ResetCustomColors() }
-func BuildColorMap()     { semstyle.BuildColorMap() }
+
+// ResetCustomColors does nothing.
+//
+// Deprecated: see (*Styler).ResetCustomColors.
+func ResetCustomColors() {}
+
+// BuildColorMap does nothing.
+//
+// Deprecated: see (*Styler).BuildColorMap.
+func BuildColorMap() {}
 
 // -- Color utilities --
 
@@ -204,8 +231,43 @@ func ToColor(s string) color.Color { return semstyle.ToColor(s) }
 func ToColorCtx(ctx context.Context, s string) color.Color {
 	return semstyle.ToColorCtx(ctx, s)
 }
-func ToColorStr(c color.Color) string   { return semstyle.ToColorStr(c) }
-func GetHexForColor(name string) string { return semstyle.GetHexForColor(name) }
+func ToColorStr(c color.Color) string                { return semstyle.ToColorStr(c) }
+func GetHexForColor(name string) string              { return semstyle.GetHexForColor(name) }
+func ResolveTcellColor(name string) tcellColor.Color { return semstyle.ResolveTcellColor(name) }
+func IsTintSlot(name string) bool                    { return semstyle.IsTintSlot(name) }
+func ColorFamily(c string) (family string, ok bool)  { return semstyle.ColorFamily(c) }
+func BasicColor(c string) (basic string, ok bool)    { return semstyle.BasicColor(c) }
+
+var BasicColors = semstyle.BasicColors
+
+// -- Hyperlinks --
+
+type HyperlinkMode = semstyle.HyperlinkMode
+
+const (
+	HyperlinkModeInline = semstyle.HyperlinkModeInline
+	HyperlinkModeOff    = semstyle.HyperlinkModeOff
+	HyperlinkModeAuto   = semstyle.HyperlinkModeAuto
+)
+
+func FileURL(path string) string                { return semstyle.FileURL(path) }
+func FormatFilePath(path string) string         { return semstyle.FormatFilePath(path) }
+func FormatFolderPath(path string) string       { return semstyle.FormatFolderPath(path) }
+func FormatFileName(name, path string) string   { return semstyle.FormatFileName(name, path) }
+func FormatFolderName(name, path string) string { return semstyle.FormatFolderName(name, path) }
+func FormatFile(tag, path string, name ...string) string {
+	return semstyle.FormatFile(tag, path, name...)
+}
+func FormatFolder(tag, path string, name ...string) string {
+	return semstyle.FormatFolder(tag, path, name...)
+}
+func FormatUserFilePath(baseDir, fullPath string) string {
+	return semstyle.FormatUserFilePath(baseDir, fullPath)
+}
+func FormatUserFolderPath(baseDir, fullPath string) string {
+	return semstyle.FormatUserFolderPath(baseDir, fullPath)
+}
+func FormatLink(tag, label, url string) string { return semstyle.FormatLink(tag, label, url) }
 
 // -- Profile --
 
